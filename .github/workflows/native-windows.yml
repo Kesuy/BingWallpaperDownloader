@@ -43,3 +43,43 @@ jobs:
           name: native-custom-windows-x64
           path: target/nsh-release/*.exe
           if-no-files-found: error
+
+  release:
+    name: Publish native Windows release
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-custom-windows-x64
+          path: native-artifact
+      - name: Prepare portable package and publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python -c 'import json; print(json.load(open("desktop/nsh.json"))["version"])')
+          tag="native-v${version}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; bump desktop/nsh.json version for a new immutable release."
+            exit 0
+          fi
+          mkdir -p portable
+          mapfile -t exes < <(find native-artifact -type f -name '*.exe')
+          [[ "${#exes[@]}" -eq 1 ]]
+          cp "${exes[0]}" portable/BingWallpaperDownloader.exe
+          cp LICENSE NOTICE.md README.md README.zh-CN.md portable/
+          archive="BingWallpaperDownloader-native-v${version}-windows-x64.zip"
+          (cd portable && zip -q "../$archive" ./*)
+          sha256sum "$archive" > SHA256SUMS.txt
+          gh release create "$tag" "$archive" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "BingWallpaperDownloader Native v$version" --latest \
+            --notes "Rust + NSH Windows x64 portable edition. Bing and Spotlight galleries, two selectable Bing download providers, custom filenames. Build and native tests passed, including offline packaged application startup. Unsigned executable; extract the ZIP before running. GPL-3.0 source and notices included."
