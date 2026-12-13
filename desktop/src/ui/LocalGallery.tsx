@@ -1,0 +1,405 @@
+import { effect, Image, keymap, List, signal, View } from "nsh";
+import { Text } from "./Text";
+import { GlassDialog, GlassToolbar, dialogClass, glass } from "./Glass";
+import type { ListRef, ViewRef } from "nsh";
+import { fileResults as files, localDialog, searching, searchSection } from "../search";
+import { EmptySearch } from "./SearchBox";
+import { Button } from "nsh/base";
+import { Library } from "wallpaper-native";
+import { canApply, run, notify, reportError, smoothWheel, t } from "../preferences";
+import { LockScreenAction, WallpaperAction } from "./WallpaperAction";
+import { PhotoViewer } from "./PhotoViewer";
+import { deleteLocalFiles, localFolder, scanLocalFiles } from "../library";
+import { columns } from "./Gallery";
+import { Action, AlertActions } from "./Action";
+
+function LocalImage(props: {
+  name: string;
+  preview?: boolean;
+  revision?: number;
+  loadImage: (name: string, preview: boolean, revision: number, folder: string) => Promise<string | null | undefined>;
+  missing: () => void;
+}) {
+  const src = signal(""),
+    failed = signal(false),
+    decoded = signal(false);
+  let onImageError = () => {};
+
+  effect(() => {
+    const name = props.name,
+      preview = !!props.preview,
+      revision = props.revision ?? 0,
+      folder = localFolder();
+    let visible = true,
+      timer: ReturnType<typeof setTimeout> | undefined;
+    src.set("");
+    decoded.set(false);
+    failed.set(false);
+    if (!name || !folder) return;
+    const stillListed = () => visible && localFolder() === folder && files().includes(name);
+    function load(attempt: number) {
+      const retry = (error: unknown) => {
+        if (!stillListed()) return;
+        src.set("");
+        clearTimeout(timer);
+        if (attempt < 2) timer = setTimeout(() => { if (stillListed()) load(attempt + 1); }, 150 * (attempt + 1));
+        else {
+          failed.set(true);
+          reportError(error, () => {
+            if (stillListed()) {
+              failed.set(false);
+              load(0);
+            }
+          });
+        }
+      };
+      onImageError = () => retry(t("Preview unavailable") + " · " + name);
+      void props
+        .loadImage(name, preview, revision, folder)
+        .then((data) => {
+          if (!visible) return;
+          if (data == null) props.missing();
+          else src.set(data);
+        })
+        .catch(retry);
+    }
+    load(0);
+    return () => {
+      visible = false;
+      clearTimeout(timer);
+      if (preview) setTimeout(() => Library.trimImages(), 0);
+    };
+  });
+  return (
+    <View
+      testID={props.preview ? "local-preview-image" : "local-thumbnail-" + props.name}
+      class={props.preview ? "" : "bg-muted overflow-hidden shrink-0"}
+      style={props.preview ? { width: "100%", height: "100%" } : { width: "100%", aspectRatio: 16 / 9 }}
+    >
+      <If when={failed()}>
+        <Text class="m-auto text-xs text-muted-foreground">{t("Preview unavailable")}</Text>
+      </If>
+      <If when={src()}>
+        {(url) => (
+          <Image
+            testID={(props.preview ? "local-full-" : "local-image-") + props.name}
+            src={url()}
+            onLoad={() => decoded.set(true)}
+            accessibilityState={{ busy: !decoded() }}
+            onError={() => onImageError()}
+            style={{ width: "100%", height: "100%", objectFit: props.preview ? "contain" : "cover" }}
+          />
+        )}
+      </If>
+    </View>
+  );
+}
+function FileDetails(props: { name: string; revision: number; overlay?: boolean }) {
+  const details = signal("");
+  effect(() => {
+    void props.revision;
+    let visible = true;
+    details.set("");
+    const name = props.name, folder = localFolder();
+    if (!name || !folder) return;
+    void Library.localDetails(name, folder)
+      .then((raw) => {
+        if (!visible || !raw) return;
+        const info = JSON.parse(raw);
+        details.set(info.width + " × " + info.height + " · " + (info.bytes / 1048576).toFixed(2) + " MiB");
+      })
+      .catch((error) => {
+        if (visible) details.set(String(error));
+      });
+    return () => {
+      visible = false;
+    };
+  });
+  return (
+    <Text
+      class={
+        props.overlay
+          ? "text-xs text-white text-center line-clamp-1"
+          : "text-xs text-muted-foreground text-center line-clamp-1"
+      }
+    >
+      {details()}
+    </Text>
+  );
+}
+export function LocalGallery(props: { sidebarWidth: number }) {
+  let previewOpener: ViewRef | undefined;
+  const closePreview = () => {
+    preview.set("");
+    const opener = previewOpener;
+    previewOpener = undefined;
+    if (opener) setTimeout(() => opener.focus(), 0);
+  };
+  const selection = signal<string[]>([]),
+    preview = signal(""),
+    confirm = signal<{folder: string; names: string[]} | null>(null);
+  const revision = signal(0);
+  effect(() => {
+    localDialog.set(!!preview() || !!confirm());
+    return () => localDialog.set(false);
+  });
+  let grid: ListRef | undefined;
+  let lastOffset = 0, restoreOffset: number | undefined;
+  effect(() => {
+    const key = searchSection();
+    if (!grid || (!key && restoreOffset === undefined)) return;
+    if (key && restoreOffset === undefined) restoreOffset = lastOffset;
+    const offset = key ? 0 : restoreOffset ?? 0;
+    if (!key) restoreOffset = undefined;
+    const timer = setTimeout(() => grid?.scrollToOffset({ offset, animated: false }), 0);
+    return () => clearTimeout(timer);
+  });
+  effect(() => {
+    if (!preview() || confirm()) return;
+    return keymap.bind({ left: () => step(-1), right: () => step(1) });
+  });
+  const cache = new Map<string, string>();
+  const pending = new Map<string, Promise<string | null | undefined>>();
+  const cacheKey = (folder: string, generation: number, name: string) => folder + "\0" + generation + ":" + name;
+  function loadImage(name: string, preview: boolean, generation: number, folder: string) {
+    if (preview) return Library.localImage(name, true, folder);
+    const key = cacheKey(folder, generation, name);
+    const hit = cache.get(key);
+    if (hit) {
+      cache.delete(key);
+      cache.set(key, hit);
+      return Promise.resolve(hit);
+    }
+    const shared = pending.get(key);
+    if (shared) return shared;
+    const request: Promise<string | null | undefined> = Library.localImage(name, false, folder)
+      .then((data) => {
+        if (data && pending.get(key) === request && generation === revision() && folder === localFolder()) {
+          cache.set(key, data);
+          if (cache.size > 120) cache.delete(cache.keys().next().value!);
+        }
+        return data;
+      })
+      .finally(() => { if (pending.get(key) === request) pending.delete(key); });
+    pending.set(key, request);
+    return request;
+  }
+  async function scan() {
+    cache.clear();
+    await scanLocalFiles();
+    revision.update((v) => v + 1);
+  }
+  let missingScan: Promise<void> | undefined;
+  function missing() {
+    missingScan ??= scanLocalFiles().catch(reportError).finally(() => { missingScan = undefined; });
+  }
+  effect(() => {
+    const visible = new Set(files());
+    if (preview() && !visible.has(preview())) preview.set("");
+    const selected = selection();
+    if (selected.some(name => !visible.has(name))) selection.set(selected.filter(name => visible.has(name)));
+  });
+  run(scanLocalFiles);
+  const previewAspect = signal(16 / 9);
+  effect(() => {
+    const name = preview();
+    if (!name) return;
+    let current = true;
+    previewAspect.set(16 / 9);
+    void Library.localDetails(name, localFolder())
+      .then((raw) => {
+        if (!raw || !current) return;
+        const { width, height } = JSON.parse(raw);
+        if (width > 0 && height > 0) previewAspect.set(width / height);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  });
+  function toggle(name: string) {
+    selection.update((s) => (s.includes(name) ? s.filter((n) => n !== name) : [...s, name]));
+  }
+  function applyLocal(name: string, monitor?: string) {
+    run(async () => {
+      if (monitor === undefined) await Library.applyLocal(name, localFolder());
+      else await Library.applyLocalToMonitor(name, monitor, localFolder());
+      notify(t("Applied"));
+    });
+  }
+  const lockBusy = signal(false);
+  function applyLockScreen(name: string) {
+    if (lockBusy()) return;
+    lockBusy.set(true);
+    run(async () => {
+      try {
+        await Library.applyLocalLockScreen(name, localFolder());
+        notify(t("Lock screen updated"));
+      } finally { lockBusy.set(false); }
+    });
+  }
+  async function remove() {
+    const choice = confirm();
+    if (!choice) return;
+    confirm.set(null);
+    for (const name of choice.names) {
+      const key = cacheKey(choice.folder, revision(), name);
+      pending.delete(key);
+      cache.delete(key);
+    }
+    const result = await deleteLocalFiles(choice.folder, choice.names);
+    const feedback = result.failed.length ? reportError : notify;
+    feedback(
+      t("Delete") +
+        " · " +
+        result.deleted.length +
+        (result.failed.length ? " · " + result.failed.map((f) => f.name + " " + f.error).join(", ") : ""),
+    );
+  }
+  const step = (delta: number) => {
+    const name = files()[files().indexOf(preview()) + delta];
+    if (name) preview.set(name);
+  };
+  return (
+    <View class="flex-1 gap-2">
+      <GlassToolbar label={t("Local photos")}>
+        <Action icon="refresh-cw" id="scan-local" label={t("Refresh")} press={() => run(scan)} />
+        <Action
+          icon="folder-open"
+          label={t("Open folder")}
+          press={() => run(() => Library.openLocation("folder"))}
+        />
+        <Action
+          icon="list-checks"
+          id="select-all-local"
+          label={t("Select all")}
+          disabled={!files().length}
+          press={() => selection.set([...files()])}
+        />
+        <Action
+          icon="list-x"
+          label={t("Clear selection")}
+          disabled={!selection().length}
+          press={() => selection.set([])}
+        />
+        <Action
+          icon="trash-2"
+          id="delete-selected"
+          label={t("Delete selected") + " · " + selection().length}
+          disabled={!selection().length}
+          press={() => confirm.set({folder: localFolder(), names: [...selection()]})}
+        />
+      </GlassToolbar>
+      <EmptySearch />
+      <If when={!searching() && !files().length}>
+        <Text class="text-xs text-muted-foreground">{t("No downloaded wallpapers yet")}</Text>
+      </If>
+      <List
+        smoothWheel={smoothWheel()}
+        testID="local-grid"
+        ref={node => { grid = node; }}
+        onScroll={({offset}) => { lastOffset = offset.y; }}
+        onScrollEnd={({offset}) => { lastOffset = offset.y; }}
+        scrollEventThrottle={80}
+        each={files()}
+        keyExtractor={(name) => name}
+        numColumns={columns(props.sidebarWidth)}
+        estimatedItemSize={210}
+        class="flex-1"
+        contentStyle={{ gap: 6 }}
+      >
+        {(name) => {
+          let button: ViewRef | undefined;
+          return (
+            <View class="w-full min-w-0 gap-1 overflow-hidden rounded-xl border border-border bg-card" style={glass("cell")}>
+              <Button
+                ref={(node) => {
+                  button = node;
+                }}
+                onPress={() => {
+                  previewOpener = button;
+                  preview.set(name());
+                }}
+                accessibilityLabel={t("Preview") + " " + name()}
+                class="w-full min-w-0 focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <LocalImage name={name()} revision={revision()} loadImage={loadImage} missing={missing} />
+                <Text class="text-xs px-2 py-1 text-foreground line-clamp-1 text-center">{name()}</Text>
+                <FileDetails name={name()} revision={revision()} />
+              </Button>
+              <View class="flex-row flex-wrap gap-1 px-2 pb-2">
+                <WallpaperAction
+                  id={"apply-local-" + name()}
+                  disabled={!canApply()}
+                  apply={(id) => applyLocal(name(), id)}
+                />
+                <LockScreenAction id={"lock-local-" + name()} disabled={lockBusy()} press={() => applyLockScreen(name())} />
+                <Action
+                  icon="square-check"
+                  id={"select-" + name()}
+                  selected={selection().includes(name())}
+                  label={t("Select")}
+                  press={() => toggle(name())}
+                />
+                <Action
+                  icon="trash-2"
+                  id={"delete-local-" + name()}
+                  label={t("Delete")}
+                  press={() => confirm.set({folder: localFolder(), names: [name()]})}
+                />
+              </View>
+            </View>
+          );
+        }}
+      </List>
+      <If when={preview()}>
+        {(name) => (
+          <PhotoViewer
+            identity={name()}
+            title={name()}
+            aspect={previewAspect()}
+            closeId="close-local"
+            close={closePreview}
+            anchor={previewOpener}
+            photo={() => <View class="absolute inset-0">
+              <Image src={cache.get(cacheKey(localFolder(), revision(), name()))} class="absolute inset-0" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+              <LocalImage name={name()} preview loadImage={loadImage} missing={missing} />
+            </View>}
+            details={() => <FileDetails name={name()} revision={revision()} overlay />}
+            actions={() => (
+              <View class="flex-row items-center">
+                <Action icon="chevron-left" label={t("Previous")} press={() => step(-1)} />
+                <Action icon="chevron-right" label={t("Next")} press={() => step(1)} />
+                <WallpaperAction disabled={!canApply()} apply={(id) => applyLocal(name(), id)} />
+                <LockScreenAction id="lock-local-preview" disabled={lockBusy()} press={() => applyLockScreen(name())} />
+                <Action id="delete-local-preview" icon="trash-2" label={t("Delete")} press={() => confirm.set({folder: localFolder(), names: [name()]})} />
+              </View>
+            )}
+          />
+        )}
+      </If>
+      <If when={confirm()}>
+        <GlassDialog
+          open
+          role="alertdialog"
+          accessibilityLabel={t("Delete selected") + " (" + (confirm()?.names.length ?? 0) + ")?"}
+          class={dialogClass}
+          backdropStyle={glass("scrim")}
+          onOpenChange={({ open }) => {
+            if (!open) confirm.set(null);
+          }}
+        >
+          <View class="gap-3 p-5">
+            <Text class="text-sm font-semibold text-foreground">
+              {t("Delete selected")} ({confirm()?.names.length})?
+            </Text>
+            <AlertActions actions={[
+              { id: "cancel-delete", label: t("Cancel"), press: () => confirm.set(null) },
+              { id: "confirm-delete", primary: true, destructive: true, label: t("Delete"), press: () => run(remove) },
+            ]} />
+          </View>
+        </GlassDialog>
+      </If>
+    </View>
+  );
+}

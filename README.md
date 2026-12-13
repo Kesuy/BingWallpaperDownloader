@@ -1,43 +1,67 @@
-# Bing Wallpaper Downloader · 必应壁纸下载器
+# Bing Daily Wallpaper Library
 
-Windows Fluent 风格桌面应用，基于 PySide6 + QFluentWidgets。
+> **Custom edition by Kesuy.** Based on [pandaligx/bing-wallpaper-lib](https://github.com/pandaligx/bing-wallpaper-lib) under GPL-3.0. Adds selectable Bing CDN / bing.ee123.net download sources and simplified Bing/Spotlight filenames. See [custom edition notes](CUSTOM-EDITION.md). For this edition's builds see [Actions](https://github.com/Kesuy/BingWallpaperDownloader/actions); upstream release links below refer to the original author's builds, not this edition.
 
-## 功能
-- UHD JPEG 下载、起止日期、按最新日期增量下载、按日期跳过已有壁纸。
-- 自动清理文件名：2026-12-13 - 夕阳下的冰岛马.jpg。
-- 后台线程、暂停/继续、停止、失败重试、进度日志。
-- 可选 EXIF 日期写入、本地图片预览、主题切换、保存目录记忆。
+**English** · [简体中文](README.zh-CN.md)
 
-开始日期默认不限（必应从 2010-01-01 开始；聚焦读取全部索引），结束日期默认今天；也可指定日期。必应增量模式不会自动补齐历史缺口。已有文件不会自动改名。停止可能需等待当前网络请求退出。
+Explore Bing daily wallpapers and Windows Spotlight on Windows and Linux. Search by title, place or date, save favorites, batch download 4K photos or change your desktop wallpaper each day.
 
-## 源码运行（Windows PowerShell）
+[![GitHub Stars](https://img.shields.io/github/stars/pandaligx/bing-wallpaper-lib?style=flat&label=GitHub%20Stars&color=916819)](https://github.com/pandaligx/bing-wallpaper-lib/stargazers)
+[![Total GitHub release asset downloads](https://img.shields.io/github/downloads/pandaligx/bing-wallpaper-lib/total?style=flat&label=GitHub%20downloads&color=286B78)](https://github.com/pandaligx/bing-wallpaper-lib/releases)
+[![Windows x64 and Linux x86_64](docs/badges/platforms.svg)](#download)
+[![Rust + NSH](docs/badges/project.svg)](desktop/README.md)
 
-    py -3.12 -m pip install -r requirements.txt
-    py -3.12 -m unittest discover -s tests
-    py -3.12 app.py
+## Download
 
-## 打包
+[![Free download for Windows x64](docs/badges/download-windows-en.svg)](https://github.com/pandaligx/bing-wallpaper-lib/releases/download/v0.3.4/BingWallpaperLib-v0.3.4-windows-x64.exe)
+[![Free download for Linux x86_64](docs/badges/download-linux-en.svg)](https://github.com/pandaligx/bing-wallpaper-lib/releases/download/v0.3.4/BingWallpaperLib-v0.3.4-linux-x86_64.AppImage)
 
-    py -3.12 -m PyInstaller --noconfirm --clean --onefile --windowed --name BingWallpaperDownloader --collect-data qfluentwidgets app.py
+| System | Getting started |
+| --- | --- |
+| Windows x64 | Open the portable executable. The target is Windows 10 1809 or later. Tested on Windows 11. |
+| Linux x86_64 | Allow the AppImage to run as a program in its file properties, then open it. The package includes its GTK runtime and supports GNOME and KDE Plasma. |
 
-输出 dist/BingWallpaperDownloader.exe。首版未签名。第三方依赖许可证需随分发包提供。
+On Windows and Linux, update from 0.3.3 in the app. When the download finishes, use the restart button in the title bar.
 
-## 许可与声明
+Version 0.3.4 is distributed through GitHub and GitCode. [Release notes](docs/releases/0.3.4.md#english) · [GitHub Releases](https://github.com/pandaligx/bing-wallpaper-lib/releases/tag/v0.3.4) · [GitCode Releases](https://gitcode.com/gcw_qWIjmve7/bing-wallpaper-lib/releases/v0.3.4)
 
-GPL-3.0-only；QFluentWidgets 使用 GPLv3 开源授权。壁纸与标题来源为第三方 bing.ee123.net，非微软官方软件；壁纸版权归各权利人。请遵守服务条款和版权要求。
+## The home gallery
 
-[Releases](https://github.com/Kesuy/BingWallpaperDownloader/releases)
+**Light mode.** The latest Bing photo takes the center of the home page. Use the arrows to explore the past two weeks or pick a month in the sidebar. The screenshots show the Windows 0.3.1 app.
 
-## Windows 聚焦（v1.1.0）
+[![Light home gallery in English, with the December 2 cover above the photo grid](docs/screenshots/0.3.1/home-en-light.webp)](docs/screenshots/0.3.1/home-en-light.webp)
 
-- 选择 Windows 聚焦壁纸后，图片保存到所选目录下的 `Spotlight` 子目录，必应图片仍保留在原目录。
-- 使用 [pandaligx/bing-wallpaper-lib](https://github.com/pandaligx/bing-wallpaper-lib/blob/main/docs/windows-spotlight.md) 的四份公开归档索引，并在结束日期为今天时补充微软 Iris v4 中国区/美国区实时接口（placement=88000820）。感谢原项目维护者及上游归档贡献者。
-- 横图保留原始 JPEG/PNG 字节，至少 1920×1080，不强行放大；SHA-256 验证、同日多图、跨索引去重。文件名不附加 SHA-256；使用 `.spotlight-index.json` 保存去重记录，聚焦不写入 EXIF，以免改变原始字节。
-- 日期是索引收录、观察或合集日期，不能保证是微软首发日。历史记录并非每日都有；原图地址可能失效，日志会显示失败或索引不可用。
+## Browse and download
 
-## v1.2.0 归档与命名
+- Search both collections with the magnifier in the title bar. Spotlight includes built-in thumbnails and shows loading progress for full-resolution previews. In China, recent Spotlight photos use Microsoft’s Office CDN first.
+- Start with the latest photo or jump to any month in the sidebar. The archive opens offline and refreshes every 30 minutes when connected. Use the arrow keys to browse 1080p previews and Escape to return.
+- Choose a month, all history, favorites or a date range in the download center, then select **Start download**. Original UHD is the default. You can also choose 4K, 2K or 1K. Pause, retry or clear tasks. Matching photos already on disk are reused.
+- Open your download folder in the local gallery to preview photos, set wallpaper or select multiple files for deletion. The confirmation shows how many files you selected.
 
-- 独立必应归档、Windows 聚焦归档，支持月份筛选、标题/日期搜索、分页缩略图、选中下载及双击缩略图预览。归档使用参考项目的公开索引及聚焦 SPC1 缩略图包，下载中心仍使用原有必应下载源。历史索引不保证每日都有。
-- 必应：`2026-12-13 - 夕阳下的冰岛马.jpg`，沿用原始描述。
-- 聚焦：`spotlight-2026-12-13 - 警戒的美洲驼.jpg`。无标题时使用来源文件名；同日同名不同图片仅冲突时追加 (2)、(3)。原图扩展名保留。旧文件不自动重命名，按实际字节 SHA-256 识别去重。
-- 本地壁纸页独立切换两类图库。未实现参考项目的自动换壁纸、收藏或大图轮播；双击在线卡片预览的是缩略图。
+**Dark mode.** The sidebar, title bar and gallery share a dark background. Dates and photo captions stay visible as you browse.
+
+[![Dark home gallery in English, showing the same cover and dated thumbnails](docs/screenshots/0.3.1/home-en-dark.webp)](docs/screenshots/0.3.1/home-en-dark.webp)
+
+## Automatic wallpaper and preferences
+
+Set a daily time or change wallpaper every 1–1439 minutes after login. The repeating schedule can use the latest image on its first successful run each day and then choose from history or favorites. Windows and Plasma support individual monitors. GNOME sets the whole desktop. Other Linux desktops use the wallpaper portal when available.
+
+Appearance and language follow the system by default. Choose light or dark mode, adjust the font size, and change the download folder, login startup or tray behavior in Settings. The interface supports Chinese, English, Japanese, Korean, Russian and French.
+
+The palette and language buttons in the title bar work while the gallery stays open. This recording switches from light to dark and from Chinese to English, then back.
+
+![The running app switching theme and interface language from the title bar](docs/screenshots/0.3.1/theme-language.webp)
+
+## Upgrading from 0.2.37
+
+Save `BingWallpaperLib-v0.3.4-windows-x64.exe` alongside your old executable, quit the classic app from the system tray and open the new file. You can reopen the classic app at any time. The new version reads your favorites, archive and download path from `%LOCALAPPDATA%\BingWallpaperLib`. Your first settings edit saves the original file as `settings.pre-nsh.json`. Unfinished downloads with an `.aria2` file stay on disk.
+
+Version 0.3.0 introduced the Rust + NSH interface and the built-in gosh-dl download engine. Updates come from GitCode in mainland China and GitHub elsewhere. The update region and interface language can be chosen independently. Gitee hosts the final 0.3.0 transition release. [Classic Windows version 0.2.37](https://github.com/pandaligx/bing-wallpaper-lib/releases/tag/v0.2.37) · [Migration notes](docs/releases/0.3.0.md#english)
+
+## Development and credits
+
+The desktop application uses NSH and Rust. The root Rust project preserves the old Windows implementation for migration tests. [Desktop build guide](desktop/README.md) · [Validation records](desktop/VALIDATION.md) · [Maintenance guide](AGENTS.md)
+
+The bundled archive syncs every four hours and incorporates verified corrections. Photographs belong to their photographers and respective rights holders. [Upstream archive](https://github.com/zxyongyo/bing-daily-wallpaper) · [Corrections](assets/data/zxyongyo-bing-wallpaper-corrections.json)
+
+© 2023–2026 小南瓜 · [GPL-3.0](LICENSE)

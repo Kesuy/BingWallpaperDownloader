@@ -1,0 +1,21 @@
+name: Sync Windows Spotlight originals
+
+on:
+  schedule:
+    # Same four-hour interval as Bing, staggered to avoid simultaneous commits.
+    - cron: "43 2-23/4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: archive-writer-${{ github.ref }}
+  queue: max
+
+jobs:
+  sync:
+    if: github.ref_type == 'branch'
+    uses: ./.github/workflows/spotlight-index.yml
+    with:
+      source: microsoft

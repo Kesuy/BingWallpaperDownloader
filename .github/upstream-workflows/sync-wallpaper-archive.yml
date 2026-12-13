@@ -1,0 +1,76 @@
+name: Sync wallpaper archive
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "20 2-23/4 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: archive-writer-${{ github.ref }}
+  queue: max
+
+jobs:
+  sync:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      ARCHIVE_SOURCE_URL: https://raw.githubusercontent.com/zxyongyo/bing-daily-wallpaper/master/map.json
+      ARCHIVE_TARGET_PATH: assets/data/zxyongyo-bing-wallpaper.json
+      ARCHIVE_CORRECTIONS_PATH: assets/data/zxyongyo-bing-wallpaper-corrections.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A queued writer must start with the latest archive, not the event SHA.
+          ref: ${{ github.ref }}
+          persist-credentials: ${{ github.ref_name == github.event.repository.default_branch }}
+
+      - name: Download and validate archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --retry 4 --retry-all-errors \
+            --connect-timeout 15 --max-time 75 --max-filesize 33554432 \
+            "$ARCHIVE_SOURCE_URL" -o "$RUNNER_TEMP/bing.json"
+          node <<'NODE'
+          const fs = require("fs");
+          const source = process.env.RUNNER_TEMP + "/bing.json";
+          const target = process.env.ARCHIVE_TARGET_PATH;
+          const correctionsPath = process.env.ARCHIVE_CORRECTIONS_PATH;
+          const data = JSON.parse(fs.readFileSync(source, "utf8"));
+          if (!data || !Array.isArray(data.images) || data.images.length < 1000) {
+            throw new Error("Wallpaper archive does not look valid.");
+          }
+
+          const corrections = JSON.parse(fs.readFileSync(correctionsPath, "utf8"));
+          if (!corrections || !Array.isArray(corrections.images)) {
+            throw new Error("Wallpaper archive corrections do not look valid.");
+          }
+
+          const previous = JSON.parse(fs.readFileSync(target, "utf8"));
+          const imagesByDate = new Map(previous.images.map(image => [image.date, image]));
+          for (const image of data.images) {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(image.date) || !image.url_4k) {
+              throw new Error("Upstream contains a malformed wallpaper record.");
+            }
+            imagesByDate.set(image.date, image);
+          }
+          for (const image of corrections.images) {
+            if (!image.date || !image.url_4k) {
+              throw new Error("Wallpaper archive correction is missing required fields.");
+            }
+            imagesByDate.set(image.date, image);
+          }
+          data.images = [...imagesByDate.values()].sort((a, b) => b.date.localeCompare(a.date));
+          fs.writeFileSync(target, JSON.stringify(data));
+          const summary = "Bing: " + data.images.length + " dates, latest " + data.images[0].date;
+          console.log(summary);
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+          NODE
+
+      - name: Publish the verified Bing archive
+        run: bash scripts/commit-archive.sh bing

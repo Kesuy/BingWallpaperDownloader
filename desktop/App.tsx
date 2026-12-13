@@ -1,0 +1,785 @@
+import { TransferProgress } from "./src/ui/TransferProgress";
+import { computed, effect, Image, keymap, mount, perfStats, Scroll, setFpsEnabled, setFpsMode, signal, View, windowSize } from "nsh";
+import { Text } from "./src/ui/Text";
+import { closeSearch, localDialog, searchDraft, searchOpen, watchSearch } from "./src/search";
+import { SearchBox } from "./src/ui/SearchBox";
+import { Toolbar } from "nsh/base";
+import { Application, currentWindow, displays, Tray, Window } from "nsh/desktop";
+import { Library } from "wallpaper-native";
+import {
+  active,
+  checking,
+  collection,
+  checkUpdate,
+  downloadingUpdate,
+  flushHistory,
+  jobs,
+  saved,
+  localFiles,
+  scanLocalFiles,
+  installUpdate,
+  load,
+  month,
+  page,
+  photos,
+  pollTransfers,
+  refresh,
+  restoreHistory,
+  selected,
+  source,
+  transfers,
+  update,
+} from "./src/library";
+import {
+  smoothWheel,
+  uiFontSize,
+  applied,
+  canApply,
+  canSetLockScreen,
+  configure,
+  dailyEnabled,
+  loadPreferences,
+  monthNames,
+  preferences,
+  run,
+  startup,
+  syncLanguage,
+  status,
+  isError,
+  notify,
+  reportError,
+  retryNotice,
+  t,
+} from "./src/preferences";
+import { observeMonitors } from "./src/ui/WallpaperAction";
+import { Icon } from "./src/ui/Icon";
+import { Action, AlertActions } from "./src/ui/Action";
+import { GlassDialog, dialogClass, glass, opaqueMaterials, windowBlurRadius } from "./src/ui/Glass";
+import { ToolbarChoice } from "./src/ui/WallpaperOptions";
+import { Gallery, Preview } from "./src/ui/Gallery";
+import { LocalGallery } from "./src/ui/LocalGallery";
+import { DownloadCenter } from "./src/ui/DownloadCenter";
+import { languages, Region, Settings } from "./src/ui/Settings";
+
+function FrameCounter() {
+  const nativeReading = signal<number | null>(null);
+  const useProfiler = signal(false);
+  effect(() => {
+    if (Library.windowFrameRate(true) !== -1) {
+      const timer = setInterval(() => nativeReading.set(Library.windowFrameRate(false)), 1000);
+      return () => clearInterval(timer);
+    }
+    useProfiler.set(true);
+    setFpsMode("hidden");
+    setFpsEnabled(true);
+    return () => setFpsEnabled(false);
+  });
+  const reading = computed(() => {
+    const fps = useProfiler() ? perfStats()?.fps : nativeReading();
+    return fps != null && fps >= 0 ? String(Math.round(fps)) : "";
+  });
+  return <View testID="toolbar-fps" class="h-7 w-10 shrink-0 items-center justify-center"
+    desktop={{ windowDrag: true }}>
+    <If when={reading() !== ""}>
+      <Text testID="toolbar-fps-value" accessibilityLabel={reading() + " FPS"}
+        class="text-xs text-muted-foreground">{reading()}</Text>
+    </If>
+  </View>;
+}
+
+const destinations = [
+  { key: "home", icon: "house", label: "Home" },
+  { key: "favorites", icon: "heart", label: "Favorites" },
+  { key: "local", icon: "images", label: "Downloaded wallpapers" },
+  { key: "downloads", icon: "arrow-down-to-line", label: "Download center" },
+  { key: "settings", icon: "settings-2", label: "Settings" },
+] as const;
+const confirmingExit = signal(false);
+let requestWindowClose = () => confirmingExit.set(true);
+function UpdateAction(props: { open: () => void; wrapLabel?: boolean }) {
+  const staged = () => update()?.state === "staged";
+  return <Action small id="toolbar-update" icon={staged() ? "rotate-ccw" : "arrow-down-to-line"}
+    row={staged()} wrapLabel={props.wrapLabel}
+    label={t(staged() ? "Restart to finish updating" : downloadingUpdate() ? "Download progress" : "Update available")}
+    press={props.open} />;
+}
+function UpdateProgress(props: { bytes?: number }) {
+  const row = computed(() => transfers().find((tr) => tr.update && tr.state === "active"));
+  const total = () => row()?.total || props.bytes || 0;
+  const received = () => row()?.received || 0;
+  const speed = () => row()?.speed || 0;
+  const remaining = () =>
+    speed() && total() ? Math.ceil(Math.max(0, total() - received()) / speed()) + " s" : "…";
+  return (
+    <View class="gap-1">
+      <TransferProgress label={t("Download progress")} received={received()} total={row() ? total() : undefined} />
+      <Text class="text-xs text-muted-foreground">
+        {(received() / 1048576).toFixed(1)} / {(total() / 1048576).toFixed(1)} MiB
+        {" · "}
+        {t("Speed")} {Math.round(speed() / 1024)} KiB/s
+        {" · "}
+        {t("Remaining")} {remaining()}
+      </Text>
+    </View>
+  );
+}
+
+type Route = { key: ReturnType<typeof page>; month: string; collection: ReturnType<typeof collection> };
+const history: Route[] = [{ key: "home", month: "", collection: "bing" }];
+const cursor = signal(0),
+  latest = signal(0);
+
+function App() {
+  const win = currentWindow();
+  let cancelExit: import("nsh").ViewRef | undefined;
+  const showUpdate = signal(false);
+  const installed = signal<{ version: string; cn: boolean; text: string } | null>(null);
+  syncLanguage();
+  observeMonitors();
+  effect(() => {
+    let revision = 0;
+    async function readAppearance() {
+      const request = ++revision;
+      try {
+        const value = await Library.opaqueMaterials();
+        if (request === revision) opaqueMaterials.set(value);
+      } catch (error) { reportError(error); }
+    }
+    readAppearance();
+    const stop = win.on("focusChange", ({ focused }) => { if (focused) readAppearance(); });
+    return () => { ++revision; stop(); };
+  });
+
+  const inGallery = () => page() === "home" || page() === "month" || page() === "favorites";
+  const temporaryTray = signal(false);
+  const show = () => {
+    win.show();
+    win.focus();
+    temporaryTray.set(false);
+  };
+  const canHide = () => !!preferences()?.background_resident_enabled && Library.trayAvailable();
+  const hide = () => {
+    Library.trimImages();
+    win.hide();
+  };
+  requestWindowClose = () => {
+    if (canHide()) hide();
+    else confirmingExit.set(true);
+  };
+  const drawer = signal(false),
+    sidebarCollapsed = signal(false),
+    homeExpanded = signal(true),
+    expanded = signal<string[]>([]),
+    ready = signal(false);
+  const index = computed(() => {
+    const byYear = new Map<string, string[]>();
+    for (const p of photos()) {
+      const year = p.date.slice(0, 4),
+        ym = p.date.slice(0, 7);
+      let months = byYear.get(year);
+      if (!months) {
+        months = [];
+        byYear.set(year, months);
+      }
+      if (months[months.length - 1] !== ym) months.push(ym);
+    }
+    return [...byYear.entries()];
+  });
+  function visit(route: Route) {
+    closeSearch();
+    collection.set(route.collection);
+    month.set(route.month);
+    page.set(route.key);
+    drawer.set(false);
+  }
+  function go(key: Route["key"], ym = month(), kind = collection()) {
+    if (key === page() && kind === collection() && (key !== "month" || ym === month())) {
+      drawer.set(false);
+      return;
+    }
+    history.splice(cursor() + 1, history.length, { key, month: ym, collection: kind });
+    cursor.set(history.length - 1);
+    latest.set(cursor());
+    visit(history[cursor()]);
+  }
+  function travel(delta: number) {
+    const next = cursor() + delta;
+    if (next < 0 || next >= history.length) return;
+    cursor.set(next);
+    visit(history[next]);
+  }
+  watchSearch();
+  const composingSearch = signal(false);
+  let searchField: import("nsh").InputRef | undefined;
+  let searchOpener: import("nsh").ViewRef | undefined;
+  function startSearch() {
+    if (!inGallery() && page() !== "local") go("home");
+    drawer.set(false);
+    if (!searchOpen()) searchOpen.set(true);
+    else {
+      searchField?.focus();
+      searchField?.setSelection(0, searchDraft().length);
+    }
+  }
+  function endSearch() {
+    closeSearch();
+    searchOpener?.focus();
+  }
+  effect(() => {
+    if (selected() || localDialog() || confirmingExit() || installed() || showUpdate()) return;
+    return keymap.bind("mod+f", startSearch);
+  });
+  effect(() => {
+    if (!searchOpen() || composingSearch() || selected() || localDialog() || confirmingExit() || installed() || showUpdate()) return;
+    return keymap.bind("escape", endSearch, { when: "always", forFocus: true });
+  });
+  Application.on("reopen", show);
+  run(scanLocalFiles);
+  run(async () => canApply.set(await Library.canApplyWallpaper()));
+  run(async () => canSetLockScreen.set(await Library.canApplyLockScreen()));
+  Application.on("quit", flushHistory);
+  effect(() => {
+    const settings = preferences();
+    if (
+      !settings ||
+      (!settings.background_resident_enabled && !temporaryTray()) ||
+      !Library.trayAvailable()
+    ) {
+      Tray.set(null);
+      return;
+    }
+    Tray.set({
+      tooltip: t("Wallpaper library"),
+      onClick: show,
+      menu: [
+        { label: t("Open main window"), onSelect: show },
+        {
+          label: t("Startup"),
+          checked: settings.startup_enabled,
+          disabled: settings.periodic_task_enabled,
+          onSelect: () => run(() => startup(!settings.startup_enabled)),
+        },
+        {
+          label: t("Run in background / show tray icon"),
+          checked: settings.background_resident_enabled,
+          onSelect: () => {
+            show();
+            run(() => configure({ background_resident_enabled: !settings.background_resident_enabled }));
+          },
+        },
+        {
+          label: t("Change wallpaper daily"),
+          checked: settings.auto_wallpaper_enabled,
+          onSelect: () =>
+            run(() => configure({ auto_wallpaper_enabled: !settings.auto_wallpaper_enabled }, true)),
+        },
+        { label: t("Change once now"), onSelect: () => run(() => Library.changeNow()) },
+        { type: "separator" },
+        { label: t("Exit"), onSelect: () => Application.quit() },
+      ],
+    });
+  });
+  effect(() => {
+    pollTransfers();
+    if (!active().length && !downloadingUpdate()) return;
+    const timer = setInterval(pollTransfers, 250);
+    return () => clearInterval(timer);
+  });
+  run(async () => {
+    await load();
+    ready.set(true);
+    run(restoreHistory);
+    if (photos()[0]) expanded.set([photos()[0].date.slice(0, 4)]);
+    if (photos().length)
+      setTimeout(() => {
+        Library.windowReady();
+        run(() => Library.repairTasks());
+        run(async () => {
+          const error = await Library.lastUpdateError();
+          if (error) reportError(error);
+          const notes = await Library.installedNotes();
+          if (notes) installed.set(JSON.parse(notes));
+        });
+      }, 0);
+    if (source()) {
+      void refresh();
+    }
+  });
+  run(async () => {
+    await loadPreferences();
+    if (Library.backgroundLaunch() && canHide()) win.hide();
+  });
+  const automaticUpdates = computed(() => preferences()?.auto_update_enabled ?? !!preferences());
+  effect(() => {
+    const enabled = automaticUpdates();
+    const provider = source();
+    if (!ready() || !provider || !enabled) return;
+    let current = true;
+    const check = async () => {
+      await checkUpdate(false, true);
+      if (current && source() === provider && update()?.state === "available") await checkUpdate(true, true);
+    };
+    void Promise.resolve().then(() => {
+      if (current) void check();
+    });
+    const timer = setInterval(() => void check(), 6 * 60 * 60 * 1000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  });
+  let dailyBusy = false;
+  let lastDaily: string | undefined;
+  const dailySchedule = computed(() => {
+    const s = preferences();
+    return s?.auto_wallpaper_enabled && dailyEnabled() ? s.auto_wallpaper_hour + ":" + s.auto_wallpaper_minute : "";
+  });
+  effect(() => {
+    if (!dailySchedule()) return;
+    lastDaily ??= preferences()?.last_daily_wallpaper_completion ?? "";
+    let watching = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        if (!dailyBusy) {
+          dailyBusy = true;
+          try {
+            const marker = await Library.tickDaily();
+            if (marker && marker !== lastDaily && preferences()?.auto_wallpaper_enabled && dailyEnabled()) {
+              lastDaily = marker;
+              notify(t("Applied"));
+              if (preferences()?.auto_wallpaper_exit_after_done) Application.quit();
+            }
+          } finally {
+            dailyBusy = false;
+          }
+        }
+      } finally {
+        if (watching) timer = setTimeout(() => run(tick), 60000 - Date.now() % 60000);
+      }
+    };
+    run(tick);
+    return () => { watching = false; clearTimeout(timer); };
+  });
+  effect(() => {
+    if (!ready() || !source()) return;
+    const timer = setInterval(() => void refresh(), 30 * 60 * 1000);
+    return () => clearInterval(timer);
+  });
+  const narrow = () => windowSize().width < 800;
+  const expandedRail = () => (narrow() ? drawer() : !sidebarCollapsed());
+  const sidebarWidth = () =>
+    expandedRail()
+      ? Math.min(
+          windowSize().width * 0.42,
+          Math.max(166, Math.min(260, t("Bing Wallpaper Library").length * uiFontSize() * 0.58 + 56)),
+        )
+      : 46;
+  const brand = Library.brandIcon();
+  // Let a long translation occupy the full content width under the title bar
+  // when navigation, the FPS counter and the OS caption buttons share a narrow window.
+  const separateSearch = () => windowSize().width - sidebarWidth() - win.titleBar().right < 536;
+  const searchBox = () => <SearchBox composing={state => composingSearch.set(state)} input={node => { searchField = node; }} close={endSearch} />;
+  const wrapUpdate = () => update()?.state === "staged" &&
+    windowSize().width - sidebarWidth() - win.titleBar().right < 264 + (searchOpen() && !separateSearch() ? 300 : 0) + t("Restart to finish updating").length * uiFontSize() * 0.8;
+  const badgeCount = (id: string) =>
+    ({
+      home: photos().length,
+      favorites: saved().length,
+      local: localFiles().length,
+      downloads: jobs().length,
+    })[id];
+  const title = () =>
+    page() === "month"
+      ? month()
+      : t(
+          page() === "home"
+            ? "Wallpaper library"
+            : destinations.find((d) => d.key === page())?.label || "Home",
+        );
+  return (
+    <View
+      testID="window-surface"
+      class="flex-1 text-xs text-foreground"
+      style={{ ...glass("canvas"), filter: windowBlurRadius() ? `blur(${windowBlurRadius()}px)` : undefined }}
+    >
+      <View class="flex-1 flex-row">
+        <If when={sidebarWidth() > 0}>
+          <View
+            testID="navigation-rail"
+            class="shrink-0"
+            style={{ width: sidebarWidth(), paddingTop: win.titleBar().left > 0 ? win.titleBar().height : 0 }}
+          >
+            <View
+              testID="sidebar-brand"
+              class={(windowSize().height < 260 ? "min-h-7" : "min-h-10") + " shrink-0 flex-row items-center gap-2 px-2"}
+              desktop={{ windowDrag: true }}
+            >
+              <Image
+                src={brand}
+                accessibilityLabel={t("Bing Wallpaper Library")}
+                style={{ width: 28, height: 28, objectFit: "contain" }}
+              />
+              <If when={expandedRail()}>
+                <Text class="min-w-0 flex-1 text-xs font-bold text-foreground">
+                  {t("Bing Wallpaper Library")}
+                </Text>
+              </If>
+            </View>
+            <Scroll smoothWheel={smoothWheel()} testID={expandedRail() ? "sidebar" : "sidebar-icons"} class="flex-1">
+            <View class={windowSize().height < 260 ? "px-2" : "gap-1 px-2 py-1"}>
+              <Action row={expandedRail()} id="nav-home" icon="house" label={t("Home")}
+                count={expandedRail() ? badgeCount("home") : undefined}
+                disclosure={expandedRail() ? homeExpanded() : undefined}
+                selected={page() === "home" && !(expandedRail() && homeExpanded())}
+                press={() => {
+                  if (!expandedRail()) {
+                    go("home");
+                    if (narrow()) drawer.set(true); else sidebarCollapsed.set(false);
+                    homeExpanded.set(true);
+                  } else if (page() === "home") homeExpanded.set(!homeExpanded());
+                  else { go("home"); homeExpanded.set(true); }
+                }} />
+              <If when={expandedRail() && homeExpanded()}>
+                <View class="ml-4 border-l border-sidebar-border pl-1">
+                  <Each of={["bing", "spotlight"] as const}>{(kind) =>
+                    <Action row id={"collection-" + kind()} wrapLabel
+                      label={t(kind() === "bing" ? "Bing wallpapers" : "Spotlight wallpapers")}
+                      selected={page() === "home" && collection() === kind()}
+                      press={() => go("home", "", kind())} />
+                  }</Each>
+                </View>
+              </If>
+              <Each of={destinations.slice(1, 4)}>
+                {(entry) => (
+                  <Action
+                    count={expandedRail() ? badgeCount(entry().key) : undefined}
+                    row={expandedRail()}
+                    icon={entry().icon}
+                    id={"nav-" + entry().key}
+                    selected={page() === entry().key}
+                    label={t(entry().label)}
+                    shortLabel={entry().key === "local" ? t("Local photos") : undefined}
+                    press={() => go(entry().key)}
+                  />
+                )}
+              </Each>
+            </View>
+            <If when={expandedRail()}>
+              <Text class="border-t border-sidebar-border px-3 pt-2 pb-1 text-xs font-semibold text-muted-foreground">
+                {t("Archive")}
+              </Text>
+              <View class="px-2">
+                <Each of={index()}>
+                  {(group) => (
+                    <View>
+                      <Action
+                        row
+                        icon={expanded().includes(group()[0]) ? "chevron-down" : "chevron-right"}
+                        id={"year-" + group()[0]}
+                        label={group()[0]}
+                        press={() => {
+                          const y = group()[0];
+                          expanded.update((years) =>
+                            years.includes(y) ? years.filter((v) => v !== y) : [...years, y],
+                          );
+                        }}
+                      />
+                      <If when={expanded().includes(group()[0])}>
+                        <View class="ml-4 border-l border-sidebar-border pl-1">
+                          <Each of={group()[1]}>
+                            {(ym) => (
+                              <Action
+                                row
+                                id={"month-" + ym()}
+                                label={ym()}
+                                shortLabel={t(monthNames[Number(ym().slice(5)) - 1])}
+                                selected={page() === "month" && month() === ym()}
+                                press={() => {
+                                  go("month", ym());
+                                }}
+                              />
+                            )}
+                          </Each>
+                        </View>
+                      </If>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+            </Scroll>
+            <View class={"border-t border-sidebar-border " + (windowSize().height < 260 ? "px-2" : "p-2")}>
+              <Action
+                row={expandedRail()}
+                icon="settings-2"
+                id="nav-settings"
+                selected={page() === "settings"}
+                label={t("Settings")}
+                press={() => go("settings")}
+              />
+            </View>
+          </View>
+        </If>
+        <View class="flex-1 min-w-0">
+          <View
+            testID="window-toolbar"
+            class="shrink-0 flex-row items-center gap-1"
+            style={{
+              height: Math.max(32, win.titleBar().height),
+              paddingRight: win.titleBar().right,
+              paddingLeft: Math.max(12, win.titleBar().left - sidebarWidth() + 8),
+            }}
+          >
+            <Toolbar accessibilityLabel={t("Navigation")} class="shrink-0 flex-row items-center gap-1">
+              <Action
+                icon="chevron-left"
+                id="nav-back"
+                small
+                label={t("Back")}
+                disabled={cursor() === 0}
+                press={() => travel(-1)}
+              />
+              <Action
+                icon="chevron-right"
+                id="nav-forward"
+                small
+                label={t("Forward")}
+                disabled={cursor() >= latest()}
+                press={() => travel(1)}
+              />
+              <Action
+                icon="panel-left"
+                id="navigation"
+                small
+                label={t("Show/hide sidebar")}
+                press={() => (narrow() ? drawer.set(!drawer()) : sidebarCollapsed.set(!sidebarCollapsed()))}
+              />
+              <ToolbarChoice id="theme" icon="palette" label={t("Theme")}
+                value={preferences()?.theme_preference ?? "system"}
+                items={(["system", "light", "dark"] as const).map((id) => ({
+                  value: id, title: t(id === "system" ? "Follow system" : id === "light" ? "Light" : "Dark"),
+                }))}
+                choose={(id) =>
+                  run(() => configure({ theme_preference: id as "system" | "light" | "dark" }))
+                }
+              />
+              <ToolbarChoice id="language" icon="languages" label={t("Language")}
+                items={languages.map(([value, label]) => ({ value, title: t(label) }))}
+                value={preferences()?.language ?? "system"}
+                choose={(id) => run(() => configure({ language: id }))} />
+            </Toolbar>
+            <If when={preferences()?.show_fps === true}><FrameCounter /></If>
+            <Action id="toolbar-search" small icon="search" selected={searchOpen()}
+              buttonRef={node => { searchOpener = node; }}
+              label={t("Search wallpapers") + " (Ctrl+F)"}
+              press={() => searchOpen() ? endSearch() : startSearch()} />
+            <If when={searchOpen() && !separateSearch()}>
+              <View class="min-w-0 shrink flex-row" style={{ width: 304 }}>{searchBox()}</View>
+            </If>
+            <View class="flex-1 h-full" desktop={{ windowDrag: true }} />
+            <If when={!!update() && !wrapUpdate()}>
+              <UpdateAction open={() => showUpdate.set(true)} />
+            </If>
+          </View>
+          <If when={searchOpen() && separateSearch()}>
+            <View class="shrink-0 flex-row px-3 py-1">{searchBox()}</View>
+          </If>
+          <If when={wrapUpdate()}>
+            <View class="shrink-0 flex-row justify-end px-2">
+              <UpdateAction wrapLabel open={() => showUpdate.set(true)} />
+            </View>
+          </If>
+          <View class="flex-1 gap-2 p-3">
+            <If when={page() !== "home" && page() !== "settings"}>
+              <Text testID="page-title" class="self-start py-1 text-base font-semibold text-foreground">{title()}</Text>
+            </If>
+            <If when={!ready()}>
+              <Text class="text-xs">{t("Loading wallpaper list...")}</Text>
+            </If>
+            <If when={ready() && !source() && page() !== "settings"}>
+              <Region />
+            </If>
+            <If when={inGallery()}>
+              <Gallery sidebarWidth={sidebarWidth()} covered={confirmingExit() || !!installed() || (showUpdate() && !!update())} />
+            </If>
+            <If when={page() === "local"}>
+              <LocalGallery sidebarWidth={sidebarWidth()} />
+            </If>
+            <If when={page() === "downloads"}>
+              <DownloadCenter />
+            </If>
+            <If when={page() === "settings" && !!preferences()}>
+              <Settings />
+            </If>
+            <If when={!!status()}>
+              <View
+                class="flex-row items-center gap-2 rounded-xl border border-border bg-card px-2 py-1"
+                style={glass("floating")}
+                accessibilityLiveRegion={isError() ? "assertive" : "polite"}
+              >
+                <Icon
+                  name={isError() ? "circle-alert" : "circle-check"}
+                  ink={isError() ? "destructive" : "muted-foreground"}
+                />
+                <Text
+                  testID={applied() && status() === t("Applied") ? "applied" : "status"}
+                  class="flex-1 text-xs text-foreground"
+                >
+                  {status()}
+                </Text>
+                <If when={retryNotice()}>
+                  {(retry) => (
+                    <Action
+                      icon="rotate-ccw"
+                      id="retry-status"
+                      label={t("Retry")}
+                      press={() => {
+                        const action = retry();
+                        notify("");
+                        action();
+                      }}
+                    />
+                  )}
+                </If>
+                <Action id="dismiss-status" icon="x" label={t("Close")} press={() => notify("")} />
+              </View>
+            </If>
+          </View>
+        </View>
+      </View>
+      <If when={selected()}>{(photo) => <Preview photo={photo()} />}</If>
+      <If when={showUpdate() ? update() : null}>
+        {(item) => (
+          <GlassDialog
+            open
+            class={dialogClass}
+            backdropStyle={glass("scrim")}
+            accessibilityLabel={t("Update available") + " · " + item().version}
+            onOpenChange={({ open }) => {
+              if (!open) showUpdate.set(false);
+            }}
+          >
+            <View class="gap-3 p-4">
+              <Text class="text-sm font-semibold text-foreground">
+                {t("Update available")} · {item().version}
+              </Text>
+              <Text class="text-xs text-muted-foreground">
+                {item().path ||
+                  [source(), item().minimum, ((item().bytes || 0) / 1048576).toFixed(1) + " MiB"].join(" · ")}
+              </Text>
+              <If when={downloadingUpdate()}>
+                <UpdateProgress bytes={item().bytes} />
+              </If>
+              <View class="flex-row flex-wrap gap-2">
+                <Action label={t("Later")} press={() => showUpdate.set(false)} />
+                <Action
+                  icon="external-link"
+                  label={t("View release notes")}
+                  press={() => run(() => Library.openLocation("releases"))}
+                />
+                <Action
+                  primary
+                  disabled={checking()}
+                  label={t(item().state === "staged" ? "Restart to update" : "Download")}
+                  press={() => {
+                    if (item().state === "staged") void installUpdate();
+                    else void checkUpdate(true);
+                  }}
+                />
+              </View>
+            </View>
+          </GlassDialog>
+        )}
+      </If>
+      <If when={installed()}>
+        {(item) => (
+          <GlassDialog
+            open
+            class={dialogClass}
+            accessibilityLabel={(item().cn ? "更新内容" : "What’s new") + " · " + item().version}
+            style={{ width: Math.min(490, windowSize().width - 32), alignSelf: "center" }}
+            backdropStyle={glass("scrim")}
+            onOpenChange={({ open }) => {
+              if (!open) installed.set(null);
+            }}
+          >
+            <View class="gap-3 p-5">
+              <Text class="text-base font-semibold text-foreground">
+                {item().cn ? "更新内容" : "What’s new"} · {item().version}
+              </Text>
+              <Scroll style={{ maxHeight: windowSize().height * 0.55 }} smoothWheel={smoothWheel()}>
+                <Text class="text-xs text-foreground">
+                  {item().text || (item().cn ? "已更新到此版本。" : "Updated to this version.")}
+                </Text>
+              </Scroll>
+              <View class="flex-row justify-end">
+                <Action primary label={item().cn ? "完成" : "Done"} press={() => installed.set(null)} />
+              </View>
+            </View>
+          </GlassDialog>
+        )}
+      </If>
+      <If when={confirmingExit()}>
+        <GlassDialog
+          open
+          class={dialogClass}
+          role="alertdialog"
+          accessibilityLabel={t("Exit application")}
+          onOpen={() => cancelExit?.focus()}
+          backdropStyle={glass("scrim")}
+          onOpenChange={({ open }) => {
+            if (!open) confirmingExit.set(false);
+          }}
+        >
+          <Scroll smoothWheel={smoothWheel()} style={{ maxHeight: Math.max(48, windowSize().height - 32) }}>
+            <View testID="exit-prompt" class="gap-4 p-4">
+              <View class="flex-row items-center gap-3">
+                <Image src={brand} style={{ width: 36, height: 36 }} />
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="text-sm font-semibold text-foreground">{t("Quit wallpaper library?")}</Text>
+                  <If when={active().length > 0}>
+                    <Text class="text-xs text-muted-foreground">{t("Active")} · {active().length}</Text>
+                  </If>
+                </View>
+              </View>
+              <AlertActions actions={[
+                { id: "cancel-exit", buttonRef: node => { cancelExit = node; },
+                  label: t("Cancel"), press: () => confirmingExit.set(false) },
+                ...(Library.trayAvailable() ? [{
+                  id: "minimize-to-tray", label: t("Minimize to tray"), press: () => {
+                    confirmingExit.set(false);
+                    temporaryTray.set(true);
+                    hide();
+                  },
+                }] : []),
+                { id: "confirm-exit", primary: true, label: t("Exit application"), press: () => Application.quit() },
+              ]} />
+            </View>
+          </Scroll>
+        </GlassDialog>
+      </If>
+    </View>
+  );
+}
+function initialSize() {
+  const work = displays().find((display) => display.primary)?.visibleBounds.size;
+  const fit = (wanted: number, available?: number) =>
+    available && available > 16 ? Math.min(wanted, Math.floor(available) - 16) : wanted;
+  return { width: fit(1160, work?.width), height: fit(780, work?.height) };
+}
+
+mount(() => (
+  <Window
+    id="main"
+    title="必应每日壁纸库"
+    defaultSize={initialSize()}
+    defaultPosition="center"
+    restoreBounds={false}
+    titleBar={{ style: "hidden", height: 32 }}
+    closeOnPress={false}
+    onClosePress={() => requestWindowClose()}
+  >
+    {App}
+  </Window>
+));

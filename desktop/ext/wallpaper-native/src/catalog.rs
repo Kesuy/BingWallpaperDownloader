@@ -1,0 +1,206 @@
+use crate::{archive, model::WallpaperEntry, paths, region::Source};
+use anyhow::{Context, Result, anyhow, ensure};
+use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{LazyLock, RwLock};
+use std::{fs, io::ErrorKind, path::Path};
+
+static CATALOG: LazyLock<RwLock<Vec<WallpaperEntry>>> =
+    LazyLock::new(|| RwLock::new(archive::local_entries()));
+static REVISION: AtomicU32 = AtomicU32::new(0);
+
+pub fn revision() -> u32 {
+    REVISION.load(Ordering::Acquire)
+}
+
+pub fn changed() {
+    REVISION.fetch_add(1, Ordering::Release);
+}
+
+pub fn entry(date: &str) -> Result<WallpaperEntry> {
+    let date: chrono::NaiveDate = date.parse()?;
+    let entries = CATALOG.read().map_err(|_| anyhow!("壁纸库不可用"))?;
+    let index = entries
+        .binary_search_by(|item| date.cmp(&item.date))
+        .map_err(|_| anyhow!("该日期不存在"))?;
+    Ok(entries[index].clone())
+}
+
+pub fn list() -> Result<String> {
+    let entries = CATALOG.read().map_err(|_| anyhow!("壁纸库不可用"))?;
+    let mut data: Vec<_> = entries
+        .iter()
+        .map(|e| {
+            serde_json::json!({
+                "date":e.date, "headline":e.headline, "description":e.title,
+                "thumbnail":e.thumbnail_url(),"preview":e.preview_url()
+            })
+        })
+        .collect();
+    drop(entries);
+    crate::spotlight::append(&mut data)?;
+    Ok(serde_json::to_string(&data)?)
+}
+
+pub(crate) async fn text(client: &reqwest::Client, url: &str) -> Result<String> {
+    let mut response = crate::regional_http::get(client, reqwest::Url::parse(url)?).await?;
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        ensure!(
+            data.len() + chunk.len() <= 32 * 1024 * 1024,
+            "归档超过大小限制"
+        );
+        data.extend_from_slice(&chunk);
+    }
+    String::from_utf8(data).context("归档不是 UTF-8")
+}
+
+pub async fn refresh(source: Source) -> Result<String> {
+    static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _lock = REFRESH.lock().await;
+    if crate::region::selected()? != Some(source) {
+        return Ok(String::new());
+    }
+    let client = reqwest::Client::builder()
+        .user_agent("BingWallpaperLib/0.3")
+        .timeout(std::time::Duration::from_secs(18))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            let bing = |url: &reqwest::Url| {
+                url.scheme() == "https"
+                    && url
+                        .host_str()
+                        .is_some_and(|h| h == "bing.com" || h.ends_with(".bing.com"))
+            };
+            let permitted = match attempt.previous().first() {
+                Some(first) if bing(first) => bing(attempt.url()),
+                _ => crate::release::allowed(source, attempt.url()),
+            };
+            if permitted && attempt.previous().len() < 8 {
+                attempt.follow()
+            } else {
+                attempt.error("归档重定向不属于所选来源")
+            }
+        }))
+        .build()?;
+    let cache = paths::cache_file()?;
+    let timestamp = cache.with_file_name(format!("archive-{}-fetched-at", source.name()));
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(cache.with_file_name("archive-refresh.lock"))?;
+    match fs2::FileExt::try_lock_exclusive(&lock) {
+        Ok(()) => {}
+        Err(e) if e.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+            return Ok(String::new());
+        }
+        Err(e) => return Err(e.into()),
+    }
+    // The project archive updates every four hours. Bing's recent window
+    // continues on its own half-hour cadence.
+    let now = chrono::Utc::now().timestamp();
+    let last = crate::regional_http::timestamp(&timestamp)?;
+    let due = !cache.is_file() || last > now || now.saturating_sub(last) >= 4 * 3600;
+    let (remote, spotlight) = tokio::join!(
+        async { if due { Some(text(&client, source.archive()).await) } else { None } },
+        crate::spotlight::refresh(&client, source),
+    );
+    let mut entries = archive::local_entries();
+    let mut updated = false;
+    let mut fetched_archive = false;
+    let mut errors = Vec::new();
+    let spotlight_changed = spotlight.unwrap_or_else(|e| {
+        crate::diagnostics::record(&format!("{} 聚焦归档：{e:#}", source.name()));
+        false
+    });
+    match remote {
+        Some(Ok(json)) => {
+            let data = archive::parse_zxyongyo_archive(&json);
+            if !data.is_empty() {
+                entries = archive::merge_entries_prefer_primary(data, entries);
+                updated = true;
+                fetched_archive = true;
+            } else {
+                errors.push(format!("{} 归档为空", source.name()));
+            }
+        }
+        Some(Err(e)) if e.is::<crate::regional_http::Limited>() => {}
+        Some(Err(e)) => errors.push(format!("{} 归档：{e}", source.name())),
+        None => {}
+    }
+    for host in ["cn.bing.com", "www.bing.com"] {
+        let mut recent = Vec::new();
+        for idx in [0, 8] {
+            let url = format!(
+                "https://{host}/HPImageArchive.aspx?format=js&idx={idx}&n=8&mkt=zh-CN&cc=cn"
+            );
+            match text(&client, &url)
+                .await
+                .and_then(|s| archive::parse_bing_window(&s))
+            {
+                Ok(rows) => recent.extend(rows),
+                Err(e) => errors.push(format!("{host} 最近记录：{e}")),
+            }
+        }
+        if !recent.is_empty() {
+            entries = archive::merge_entries_prefer_primary(recent, entries);
+            updated = true;
+            break;
+        }
+    }
+    if !updated && spotlight_changed {
+        return Ok(errors.join(" / "));
+    }
+    ensure!(updated, "{}", errors.join(" / "));
+    let entries = archive::apply_bundled_corrections(entries);
+    if crate::region::selected()? != Some(source) {
+        return Ok(String::new());
+    }
+    if let Some(backup) = save_cache(&cache, &entries)? {
+        errors.push(format!("已保留无法解析的原归档：{backup}"));
+    }
+    if fetched_archive {
+        paths::write_atomic(&timestamp, now.to_string().as_bytes())?;
+    }
+    let mut current = CATALOG.write().map_err(|_| anyhow!("壁纸库不可用"))?;
+    if *current != entries {
+        *current = entries;
+        REVISION.fetch_add(1, Ordering::Release);
+    }
+    Ok(errors.join(" / "))
+}
+
+fn save_cache(path: &Path, entries: &[WallpaperEntry]) -> Result<Option<String>> {
+    let mut backup = None;
+    match fs::read(path) {
+        Ok(bytes) if serde_json::from_slice::<Vec<WallpaperEntry>>(&bytes).is_err() => {
+            let hash = Sha256::digest(&bytes);
+            let name = format!("wallpapers_cache.invalid-{hash:x}.json");
+            let recovery = path.with_file_name(&name);
+            paths::write_atomic(&recovery, &bytes).context("保留损坏的旧归档失败")?;
+            backup = Some(name);
+        }
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e).context("读取原归档失败"),
+        _ => {}
+    }
+    paths::write_atomic(path, &serde_json::to_vec(entries)?)?;
+    Ok(backup)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repaired_archive_retains_exact_damaged_bytes_across_refreshes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("wallpapers_cache.json");
+        let torn = b"[{\"date\":\"2018-";
+        fs::write(&cache, torn).unwrap();
+        let backup = save_cache(&cache, &[]).unwrap().unwrap();
+        assert_eq!(fs::read(dir.path().join(backup)).unwrap(), torn);
+        assert_eq!(fs::read(&cache).unwrap(), b"[]");
+        assert!(save_cache(&cache, &[]).unwrap().is_none());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+}

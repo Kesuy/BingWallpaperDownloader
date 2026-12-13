@@ -1,6 +1,5 @@
-__pycache__/
-.venv/
-build/
-dist/
-*.spec
-BingWallpapers/
+/target
+
+# Local app data / logs generated while running or testing
+*.log
+smoke_*.log

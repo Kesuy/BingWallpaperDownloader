@@ -1,0 +1,394 @@
+import { computed, signal } from "nsh";
+import { Library } from "wallpaper-native";
+import { Application } from "nsh/desktop";
+import { applied, isError, notify, reportError, t } from "./preferences";
+export { status } from "./preferences";
+
+export interface Photo {
+  id?: string;
+  credit?: string;
+  dateKind?: "collection" | "observed" | "file" | null;
+  capture?: string | null;
+  width?: number;
+  height?: number;
+  date: string;
+  headline: string | null;
+  description: string;
+  thumbnail: string;
+  preview: string;
+}
+export const photoKey = (photo: Photo) => photo.id ?? photo.date;
+export const collection = signal<"bing" | "spotlight">("bing");
+export const catalog = signal<Photo[]>([]);
+export const photos = computed(() => catalog().filter(p => collection() === (p.id ? "spotlight" : "bing")));
+interface LocalListing { folder: string; names: string[] }
+const listing = signal<LocalListing>({ folder: "", names: [] });
+export const localFolder = computed(() => listing().folder);
+const removing = signal<ReadonlySet<string>>(new Set());
+const fileKey = (folder: string, name: string) => folder + "\0" + name;
+export const localFiles = computed(() => {
+  const { folder, names } = listing();
+  const hidden = removing();
+  return hidden.size ? names.filter(name => !hidden.has(fileKey(folder, name))) : names;
+});
+let scanVersion = 0;
+export async function scanLocalFiles() {
+  const version = ++scanVersion;
+  const result: LocalListing = JSON.parse(await Library.localFiles());
+  if (version === scanVersion) listing.set(result);
+}
+export async function deleteLocalFiles(folder: string, names: string[]) {
+  const keys = names.map(name => fileKey(folder, name));
+  removing.update(current => new Set([...current, ...keys]));
+  try {
+    const result: { deleted: string[]; failed: { name: string; error: string }[] } =
+      JSON.parse(await Library.deleteLocal(JSON.stringify(names), folder));
+    // An older scan may have seen the files before unlink. Publish only the
+    // successful deletions, then allow failed rows to reappear.
+    ++scanVersion;
+    const deleted = new Set(result.deleted);
+    listing.update(list => list.folder === folder
+      ? { folder, names: list.names.filter(name => !deleted.has(name)) } : list);
+    return result;
+  } finally {
+    removing.update(current => {
+      const rest = new Set(current);
+      for (const key of keys) rest.delete(key);
+      return rest;
+    });
+    void scanLocalFiles().catch(reportError);
+  }
+}
+export const saved = signal<string[]>([]);
+export const selected = signal<Photo | null>(null);
+export const source = signal("");
+export const sourcePreference = signal("auto");
+export const page = signal<"home" | "month" | "favorites" | "local" | "downloads" | "settings">("home");
+export const month = signal("");
+export const entries = computed(() => {
+  if (page() === "month") return photos().filter((p) => p.date.startsWith(month()));
+  if (page() === "favorites") {
+    const dates = new Set(saved());
+    return catalog().filter((p) => dates.has(photoKey(p))).sort((a, b) => b.date.localeCompare(a.date));
+  }
+  return photos();
+});
+interface Update {
+  state: "current" | "available" | "staged";
+  provider?: string;
+  version?: string;
+  minimum?: string;
+  bytes?: number;
+  path?: string;
+}
+export const update = signal<Update | null>(null);
+export const checking = signal(false);
+export const downloadingUpdate = signal(false);
+let pendingUpdate: Promise<void> | undefined;
+export async function checkUpdate(download = false, automatic = false) {
+  const provider = source();
+  if (!provider) return;
+  if (pendingUpdate) {
+    await pendingUpdate;
+    if (source() !== provider) return;
+    if (update()?.state === "staged") return;
+  }
+  if (checking()) return;
+  pendingUpdate = queryUpdate(provider, download, automatic);
+  try {
+    await pendingUpdate;
+  } finally {
+    pendingUpdate = undefined;
+  }
+}
+async function queryUpdate(provider: string, download: boolean, automatic: boolean) {
+  checking.set(true);
+  downloadingUpdate.set(download);
+  try {
+    const result: Update | { state: "deferred"; retryAt: number } = JSON.parse(await Library.checkUpdate(download));
+    if (source() !== provider) return;
+    if (result.state === "deferred") {
+      if (!automatic) notify(provider + " · " + t("Retry after") + " " + new Date(result.retryAt * 1000).toLocaleTimeString());
+      return;
+    }
+    if (result.state === "current") {
+      update.set(null);
+      if (!automatic) notify(t("Already up to date") + " · " + provider);
+    } else if (
+      result.state === "staged" ||
+      update()?.state !== "staged" ||
+      update()?.version !== result.version
+    )
+      update.set(result);
+  } catch (error) {
+    if (source() === provider && (!automatic || download)) {
+      reportError(error, () => void checkUpdate(download));
+    }
+  } finally {
+    downloadingUpdate.set(false);
+    checking.set(false);
+  }
+}
+export async function installUpdate() {
+  const item = update();
+  if (!item?.version || item.state !== "staged" || checking()) return;
+  checking.set(true);
+  try {
+    await Library.installUpdate(item.version);
+    Application.quit();
+  } catch (error) {
+    reportError(error);
+    update.set(null);
+  } finally {
+    checking.set(false);
+  }
+}
+interface Transfer {
+  id: string;
+  update?: boolean;
+  date: string;
+  received: number;
+  total: number | null;
+  speed: number;
+  state: string;
+}
+export const transfers = signal<Transfer[]>([]);
+
+export function pollTransfers() {
+  const dates = active();
+  const updating = downloadingUpdate();
+  if (!dates.length && !updating) {
+    transfers.set([]);
+    return;
+  }
+  try {
+    const samples: Transfer[] = JSON.parse(Library.progress());
+    transfers.set(samples.filter((row) => row.update ? updating : dates.includes(row.date)));
+  } catch (error) {
+    reportError(error);
+  }
+}
+let lastCatalogRevision: number | undefined;
+async function loadCatalog() {
+  const revision = Library.catalogRevision();
+  if (lastCatalogRevision !== undefined && revision === lastCatalogRevision) return;
+  const next: Photo[] = JSON.parse(await Library.catalog());
+  if (lastCatalogRevision === undefined || revision > lastCatalogRevision) {
+    lastCatalogRevision = revision;
+    catalog.set(next);
+  }
+}
+export async function load() {
+  await loadCatalog();
+  try {
+    saved.set(JSON.parse(Library.favorites()));
+  } catch (error) {
+    reportError(error);
+  }
+  source.set(Library.source());
+  sourcePreference.set(Library.regionPreference());
+}
+let refreshing = false;
+export async function refresh() {
+  if (refreshing) return;
+  const requested = source();
+  refreshing = true;
+  try {
+    const warnings = await Library.refresh();
+    await loadCatalog();
+    if (warnings) reportError(warnings, () => void refresh());
+  } catch (error) {
+    reportError(error, () => void refresh());
+  } finally {
+    refreshing = false;
+    if (source() && source() !== requested) void refresh();
+  }
+}
+export function setSource(value: string) {
+  try {
+    Library.setSource(value);
+    sourcePreference.set(value);
+    notify("");
+    source.set(Library.source());
+    update.set(null);
+    if (source()) void refresh();
+  } catch (error) {
+    reportError(error);
+  }
+}
+export function favorite(photo: Photo) {
+  try {
+    saved.set(JSON.parse(Library.favorite(photoKey(photo))));
+  } catch (error) {
+    reportError(error);
+  }
+}
+
+export interface Job {
+  photo: Photo;
+  state: "Waiting" | "Active" | "Done" | "Skipped" | "Failed" | "Pause" | "Cancelled";
+  apply: boolean | "lockScreen";
+  monitor?: string;
+  error?: string;
+  path?: string;
+}
+export const jobs = signal<Job[]>([]);
+export const active = signal<string[]>([]);
+let workers = 0;
+const pending: Job[] = [];
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let dirty = false;
+let writing: Promise<void> | null = null;
+export function flushHistory(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer);
+  if (writing) return writing;
+  writing = (async () => {
+    while (dirty) {
+      dirty = false;
+      const rows = jobs().map(({ photo, ...job }) => ({ date: photoKey(photo), ...job }));
+      await Library.saveDownloadHistory(JSON.stringify(rows));
+    }
+  })()
+    .catch((error) => reportError(error))
+    .finally(() => {
+      writing = null;
+    });
+  return writing;
+}
+function saveHistory() {
+  dirty = true;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => void flushHistory(), 400);
+}
+export async function restoreHistory() {
+  const data: (Omit<Job, "photo"> & { date: string })[] = JSON.parse(await Library.downloadHistory());
+  const byDate = new Map(catalog().map((p) => [photoKey(p), p]));
+  const existing = new Set(jobs().map((j) => photoKey(j.photo)));
+  const restored: Job[] = [];
+  for (const { date, ...j } of data) {
+    const photo = byDate.get(date);
+    if (photo && !existing.has(date)) {
+      restored.push({
+        ...j,
+        photo,
+        state: j.state === "Waiting" || j.state === "Active" ? "Pause" : j.state,
+      });
+      existing.add(date);
+    }
+  }
+  jobs.update((current) => [...current, ...restored]);
+}
+function change(date: string, patch: Partial<Job>) {
+  jobs.update((list) => list.map((j) => (photoKey(j.photo) === date ? { ...j, ...patch } : j)));
+  saveHistory();
+}
+async function worker() {
+  workers++;
+  try {
+    while (pending.length) {
+      const job = pending.shift()!;
+      const date = photoKey(job.photo);
+      change(date, { state: "Active" });
+      active.update((dates) => [...dates, date]);
+      let reserved = false;
+      try {
+        Library.beginDownload(date);
+        reserved = true;
+        const result = JSON.parse(
+          job.apply === "lockScreen" ? await Library.downloadToLockScreen(date)
+          : job.apply && job.monitor !== undefined
+            ? await Library.downloadToMonitor(date, job.monitor)
+            : await Library.download(date, job.apply),
+        );
+        change(date, { state: result.reused ? "Skipped" : "Done", path: result.path });
+        if (job.apply === "lockScreen") notify(t("Lock screen updated"));
+        else if (job.apply) {
+          applied.set(true);
+          notify(t("Applied"));
+        } else if (!pending.length && !isError()) notify(result.path);
+      } catch (err) {
+        if (String(err).includes("queue:paused")) change(date, { state: "Pause" });
+        else if (String(err).includes("queue:cancelled")) change(date, { state: "Cancelled" });
+        else {
+          change(date, { state: "Failed", error: String(err) });
+          reportError(err);
+        }
+      } finally {
+        if (reserved) Library.finishDownload(date);
+        active.update((dates) => dates.filter((d) => d !== date));
+      }
+    }
+  } finally {
+    workers--;
+    if (workers === 0) void scanLocalFiles().catch(reportError);
+  }
+}
+export function enqueue(items: Photo[], apply: Job["apply"] = false, monitor?: string) {
+  if (apply === true) applied.set(false);
+  const busy = new Set(
+    jobs()
+      .filter((j) => j.state === "Active" || j.state === "Waiting")
+      .map((j) => photoKey(j.photo)),
+  );
+  const add: Job[] = [];
+  for (const photo of items)
+    if (!busy.has(photoKey(photo)) && !stopping.has(photoKey(photo))) {
+      busy.add(photoKey(photo));
+      add.push({ photo, apply, monitor, state: "Waiting" });
+    }
+  if (!add.length) return;
+  notify("");
+  const added = new Set(add.map((j) => photoKey(j.photo)));
+  jobs.update((list) => [...add, ...list.filter((j) => !added.has(photoKey(j.photo)))]);
+  saveHistory();
+  pending.push(...add);
+  while (workers < 4 && pending.length) void worker();
+}
+const stopping = new Set<string>();
+export async function stopJob(job: Job, cancel: boolean) {
+  const date = photoKey(job.photo);
+  if (stopping.has(date)) return;
+  stopping.add(date);
+  const index = pending.findIndex((queued) => photoKey(queued.photo) === date);
+  if (index >= 0) {
+    pending.splice(index, 1);
+  }
+  try {
+    await Library.stopDownload(date, cancel);
+    if (index >= 0 || job.state === "Pause") change(date, { state: cancel ? "Cancelled" : "Pause" });
+  } catch (error) {
+    if (index >= 0) change(date, { state: "Failed", error: String(error) });
+    reportError(error);
+  } finally {
+    stopping.delete(date);
+  }
+}
+export function pauseJobs(items: Job[]) {
+  const dates = new Set(items.map((job) => photoKey(job.photo)));
+  const waiting = new Set(pending.filter((job) => dates.has(photoKey(job.photo))).map((job) => photoKey(job.photo)));
+  if (waiting.size) {
+    const rest = pending.filter((job) => !waiting.has(photoKey(job.photo)));
+    pending.splice(0, pending.length, ...rest);
+    jobs.update((rows) =>
+      rows.map((job) => (waiting.has(photoKey(job.photo)) ? { ...job, state: "Pause" } : job)),
+    );
+    saveHistory();
+  }
+  for (const job of items) if (active().includes(photoKey(job.photo))) void stopJob(job, false);
+}
+export function removeJobs(dates: string[]) {
+  const remove = new Set(dates);
+  jobs.update((rows) =>
+    rows.filter(
+      (job) =>
+        !remove.has(photoKey(job.photo)) ||
+        job.state === "Active" ||
+        job.state === "Waiting" ||
+        stopping.has(photoKey(job.photo)),
+    ),
+  );
+  saveHistory();
+}
+export function download(photo: Photo, apply: Job["apply"], monitor?: string) {
+  enqueue([photo], apply, monitor);
+}

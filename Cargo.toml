@@ -1,0 +1,97 @@
+[package]
+name = "bing-wallpaper-lib"
+version = "0.2.37"
+edition = "2021"
+description = "必应每日壁纸库 - 每日自动获取并管理 Bing 每日壁纸"
+default-run = "bing-wallpaper-lib"
+
+[features]
+legacy-manual-migration = ["dep:bing-wallpaper-migration-guide"]
+
+[[bin]]
+name = "bing-wallpaper-lib"
+path = "src/main.rs"
+
+[dependencies]
+bing-wallpaper-migration-guide = { path = "desktop/legacy-update-guide", optional = true }
+futures = "0.3"
+tempfile = "3"
+# GPUI UI 框架 (来自 Zed 项目)
+gpui = {
+  git = "https://github.com/zed-industries/zed",
+  rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe"
+}
+gpui-component = {
+  git = "https://github.com/longbridge/gpui-component",
+  rev = "1505b1487131adbb443f6c69e87847db35bfa2d1"
+}
+
+gpui_platform = {
+  git = "https://github.com/zed-industries/zed",
+  rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe",
+  features = [
+    "font-kit",
+  ]
+}
+http_client = {
+  git = "https://github.com/zed-industries/zed",
+  rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe"
+}
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+reqwest_client = {
+  git = "https://github.com/zed-industries/zed",
+  rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe"
+}
+
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5"
+env_logger = "0.11"
+log = "0.4"
+rand = "0.8"
+raw-window-handle = "0.6"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smol = "2"
+uuid = { version = "1", features = ["v4"] }
+
+# Windows 系统 API：设置壁纸、UAC 提权、单实例互斥体等
+windows = {
+  version = "0.58",
+  features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_TaskScheduler",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+  ]
+}
+
+[build-dependencies]
+embed-resource = "3.0"
+
+[patch.crates-io]
+# proc-macro-error2 2.0.1 在新 Rust 中会触发 future-incompat；固定到上游 PR #14
+# 的最小修复提交，待 crates.io 发布包含该修复的新版本后可移除此 patch。
+proc-macro-error2 = { git = "https://github.com/GnomedDev/proc-macro-error-2", rev = "53ff94b61c678593158db1a3d50269c6f0de0db7" }
+
+[lints.clippy]
+too_many_arguments = "allow"
+
+[patch."https://github.com/zed-industries/zed"]
+gpui_windows = { path = "vendor/gpui_windows" }
+
+[profile.release]
+opt-level = 3
+strip = true
+lto = true
+panic = "abort"
+codegen-units = 1

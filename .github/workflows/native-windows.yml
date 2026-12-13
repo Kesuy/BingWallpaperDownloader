@@ -1,0 +1,45 @@
+name: Native Windows build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 100
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned NSH CLI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NSH_ARCHIVE: nsh-windows-x86_64.zip
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download v0.9.0 --repo longbridge/nsh --pattern "$NSH_ARCHIVE" --pattern "$NSH_ARCHIVE.sha256"
+          sha256sum -c "$NSH_ARCHIVE.sha256"
+          pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath $env:NSH_ARCHIVE -DestinationPath $env:RUNNER_TEMP -Force'
+          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+      - name: Build native portable application
+        shell: pwsh
+        run: ./scripts/build-nsh-windows.ps1
+      - name: Native tests
+        run: cargo test --locked --manifest-path desktop/ext/wallpaper-native/Cargo.toml
+      - name: Offline packaged application test
+        shell: pwsh
+        run: ./scripts/test-nsh-portable.ps1 -Exe (Get-Item target/nsh-release/*.exe).FullName -Offline
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-custom-windows-x64
+          path: target/nsh-release/*.exe
+          if-no-files-found: error

@@ -1,0 +1,127 @@
+# NSH desktop development
+
+The desktop prototype uses Native Shell 0.9.0 (commit `24aaed6cad66d4456cbaae5145694dd9c1aafae0`) with a TSX interface and an in-process Rust module. Install the matching CLI from [the official release](https://github.com/longbridge/nsh/releases/tag/v0.9.0). The source for gosh-dl 0.6.4 is locked at `9f6ff470a854be7ff49dadc609207eb53da4bdbc`. Its HTTP and storage features run on the application's Tokio runtime.
+
+The Windows launcher enables the image loader, SVG and the shader adapter used by the gallery. Its release build uses full LTO and static CRT. The Linux AppImage includes an optimized headless task and the CJK font used for wallpaper titles. The GTK backend still dispatches decoded images ahead of redraw and can collect frame counts with its profiler panel hidden. The font-size control uses the native Slider thumb slot introduced in 0.8.0. [NSH 0.9.0 changes](https://github.com/longbridge/nsh/releases/tag/v0.9.0)
+
+Spotlight renders the matching 128 × 72 WebP poster from a sorted, embedded index during fast scrolling. After 85 ms on screen, visible cards request verified JPEG pages via the selected GitCode or GitHub mirror. Generating the posters uses existing gallery pages and never fetches extra originals. Run `python scripts/spotlight_cards.py` from the repository root with Pillow installed to rebuild a missing or damaged preview index.
+
+The viewer shows a centered activity ring after 120 ms. The number inside stays level while the arc spins. It shows the percentage received, or the amount received when the size is unavailable. The last percent is reserved for a decoded image. Failed loads offer a retry. Resolution badges appear only over gallery photos on hover.
+
+Bing reports progress through NSH `Image.onProgress`. While a Spotlight preview is waiting, the viewer samples its leading live response every 80 ms. Competing HTTP requests never add their counts together. `ext/wallpaper-native/spotlight-bytes.tsv` contains only the verified JPEG SHA-256 and byte length, one pair per line. The build stores four extra bytes per indexed poster. This lets the viewer use the exact length even for chunked delivery. New images without a known length can use the HTTP response headers. The length is a display hint, independent of integrity checks.
+
+Thumbnails never satisfy an original request. Microsoft creative assets keep their canonical URL and path. For CN, the first two hosts are `res.cdn.office.net` and `res-2.cdn.office.net`. Other regions try the canonical OneCDN endpoint first. These host substitutions apply only to validated Microsoft JPEG paths. No alternate URL comes from a feed. A verified winner is preferred for five minutes, and stalled connections yield to other Microsoft hosts. For historical GitHub images the CN route reads commit-pinned files through jsDelivr or the GitHub blob API without requesting raw.githubusercontent.com. Internet Archive collections have two storage endpoints plus the original location. The updater and catalogue use their selected provider independently. Each original must match its recorded SHA-256 and dimensions. A second source can start after 400 ms for Microsoft images or 600 ms for historical images. At most two sources compete per preview by default. Internet Archive nodes have a 25-second idle allowance. If both make no progress for two more seconds, the third archive route may start without losing data on either slow connection. A range-capable source can use up to four requests with exact Content-Range checks, one interrupted-slice recovery and a shared seven-request limit. Streamed images keep loading while bytes arrive, with a seven-second Microsoft idle timeout and a three-minute request ceiling. Moving on cancels the stale image. The download centre uses gosh-dl for Microsoft transfers. If the engine has no bytes for 750 ms at the start or stalls for 2 seconds after receiving data, a second Microsoft endpoint can compete. A complete SHA-256 and dimension match is required before cancelling the first transfer. Neither reader appends to the other's partial file. The download centre tracks the leading stream once, including after a failed probe. Pausing or cancelling stops both readers. Test these cases with the loopback tests in `spotlight_origin/tests.rs`.
+
+For fully offline use, a user can place an optional `Spotlight-Originals.zip` beside the exe or AppImage, or in the app data directory. Its root holds stored (uncompressed) JPEG entries named `spotlight-<lowercase SHA-256>.jpg`. Only one entry is read at a time, without extracting paths. Never add an originals pack to Git, CI, or release artifacts. A missing or mismatched entry falls back to the verified online sources. The ordinary app does not need or automatically download this pack.
+
+The unit tests in `spotlight_origin/tests.rs` cover regional routes and interrupted or invalid responses. To repeat the live checks, run the debug crate tests individually with `-- --ignored --nocapture`. Use a fresh `BING_WALLPAPER_TEST_PROFILE` with `BingWallpaperLib/update-region` set to `cn` for `live_domestic_preview_and_save` and `live_microsoft_ranges_and_save`, and an isolated profile containing the matching ZIP for `read_every_original_offline`. The `live_microsoft_without_static_microsoft` test verifies the newest Microsoft batch with both static.microsoft endpoints excluded. The loopback test `slow_steady_body_survives_the_old_deadline` compares the old 16-second timeout with a steady 18-second response.
+
+The frame counter is off by default and can be enabled in Settings. Use the magnifier beside the language picker or Ctrl+F to search offline. The current gallery, archive month, favorites or download folder defines the scope. The layers button searches both galleries from Home. Titles, descriptions, credits, dates and local file names are matched case-insensitively. Separate terms with spaces. Escape restores the previous view. The index exists only while the field is open.
+
+From this directory:
+
+```sh
+nsh check
+node ../scripts/test-nsh-ui.mjs
+nsh run --target windows
+cargo test --locked --manifest-path ext/wallpaper-native/Cargo.toml
+cargo clippy --locked --manifest-path ext/wallpaper-native/Cargo.toml --all-targets -- -D warnings
+```
+
+Use `nsh run --target linux` on Linux. Windows release builds use the repository's `scripts/build-nsh-windows.ps1` and embed the compiled bytecode in a portable executable. On Linux install GTK 4.14+, WebKitGTK 6.0 and appimagetool, then run `bash ../scripts/package-nsh-unix.sh linux`. The desktop workflow builds test artifacts without publishing releases.
+
+Linux packaging uses Ubuntu 24.04. The build collects the shared libraries of the packaged GTK application and its scheduled worker, the matching ELF loader, GTK schemas and library copyright notices. The launcher passes its library path directly to the loader so desktop utilities such as `gsettings` and `kwriteconfig` use their system libraries. The `offline-appimage` workflow job opens the package on Ubuntu 22.04 without system GTK 4 in a network namespace containing only loopback. Existing Linux updaters match the published `-linux-x86_64.AppImage` suffix exactly.
+
+The GTK backend under `linux/nsh-platform-linux` comes from the pinned `nsh-platform-linux` 0.9.0 crate (SHA-256 `7bb86716ab993e9cfe562cfe9b3fcf135b80d16f7a0d7db8304ed9dda071d9b6`). Its `src/image.rs` dispatches decoded images and progress before GTK's next redraw so a busy carousel can display the incoming photograph. The project Cargo configuration selects it for native tests and packaging. The package script checks the release compiler's dependency records for this source.
+
+Windows reads the existing user archive, favourites and download settings from `%LOCALAPPDATA%/BingWallpaperLib`. The project archive provider is GitCode for mainland China and GitHub elsewhere. Images and recent records are supplied by Bing. Verify both mirrors anonymously before opening the update channel.
+
+The project archive is refreshed every four hours after a successful cache write. Bing's recent entries are checked every 30 minutes. A GitCode API 429 puts both archive and release checks on hold until `Retry-After`, or for 30 minutes when that header is missing. This deadline survives a restart. The local archive stays available throughout.
+
+The migration baseline is the repository commit `e6ce419`. The root Cargo project builds the previous Windows implementation for side-by-side testing. Do not promote the prototype to the existing release channel before desktop, migration and update acceptance tests are complete.
+
+## Data and native tasks
+
+The daily schedule uses local time. Its clock picker saves both hour and minute on confirmation. A successful system wallpaper change records a completion timestamp that the open window can observe when the scheduled worker finishes. The lock-screen action is separate from desktop scheduling. Windows uses the current user's lock-screen API. KDE Plasma uses the screen locker configuration when the KDE configuration utilities are available.
+
+Windows 0.2.37 用户首次切换 NSH 版时退出旧版（含托盘），手动打开维护者签名的新 exe。两个版本使用同一用户数据目录，升级时保留旧 exe、收藏和原图。Gitee 计划只承载这一次过渡发行；之后由 GitCode 和 GitHub 分发。正式切换仍需维护者授权。开发分支的 Windows 0.2.37 profile upgrade 工作流在一次性 Windows 用户目录连续启动两份程序，产物仅供验收。
+
+### Windows 经典版迁移附件
+
+0.2.36 和 0.2.37 都先从 Gitee 的 `releases/latest` 和 `attach_files` 查找附件，失败后查询 GitHub。它们都识别 `bing-wallpaper-lib-v0.3.0-migration-x64.exe`，但启动方式不同。
+
+- 0.2.37 把附件复制到原 exe 旁，以 `--repair-update-paths` 启动。这个入口在提权和读写设置之前显示迁移说明，关闭后返回 1。旧更新脚本据此重新启动原 exe。
+- 0.2.36 将附件复制到原来的程序路径，然后无参数启动。此时打开完整经典图库，沿用原来的设置、收藏、下载目录及经典版 aria2 引擎。在设置中点检查更新可再次查看手动迁移说明。
+- 新版程序为 `BingWallpaperLib-v0.3.0-windows-x64.exe`，使用进程内 gosh-dl。迁移附件独立于其签名更新清单。
+
+在仓库根目录运行以下命令，将输出的 `bing-wallpaper-lib.exe` 复制为上述迁移附件名。维护者签名后核验 Authenticode、静态 CRT 和两站公开下载的 SHA-256，再用 **Classic Windows update compatibility** 工作流的 `Published` 模式从原版程序点更新，分别核对两个旧版本的行为。
+
+```powershell
+cargo build --locked --release --bin bing-wallpaper-lib --features legacy-manual-migration --target x86_64-pc-windows-msvc
+```
+
+后续 GitHub 正式发行沿用 v0.3.0 已签名的迁移附件。发布流程在开放草稿前按固定 SHA-256 校验，确保只访问 GitHub 的经典版仍能匹配 `releases/latest` 的文件名。Gitee 停留在 v0.3.0。
+
+Changing a legacy setting preserves unknown keys and saves the original bytes once in `settings.pre-nsh.json`. The gallery reads the configured download directory. A matching intact image can be reused. A legacy `.aria2` file keeps its partial download out of the gallery. Generated thumbnails live in the application cache.
+
+The Windows executable accepts `--daily-wallpaper` and `--scheduled-wallpaper`. The AppImage dispatches the same flags to its bundled helper. Each job takes a cross-process lock and records success after applying the image. Registration uses Windows Task Scheduler or the user's systemd instance.
+
+## 当前验收和交付顺序
+
+| 顺序 | 验收内容 | 交付条件 |
+| --- | --- | --- |
+| 1 | 固定 NSH CLI、运行时和项目内两份技能。用 Windows 单 exe 与 AppImage 走通离线首页 → 1080p 预览 → Rust 下载 → 设置桌面 | 对照 0.2.37 的归档、纠错、收藏、分辨率与定时规则。用旧用户目录副本重复迁移，保留原图并排除 aria2 半成品 |
+| 2 | 用官方 Gallery、Desktop、Tasks 的导航与工具栏模式复核五个页面 | 12 号正文、图标提示、键盘焦点、删除数量、失败重试、六种语言和窄屏 |
+| 3 | Windows 以同一显示器和归档测试可见静止窗口、普通滚轮、精细滚动、最小化和恢复 | 关闭滚动插值，记录显示器 Hz、PresentMon 实际显示间隔 P50/P95/P99 与画廊像素变化帧数，保存前后记录。另验 1809、混合 DPI 双屏和实际睡眠恢复 |
+| 4 | 比较单连接、进程内下载和旧 aria2；覆盖忽略 Range、断线续传、磁盘写入失败和文件校验 | 每组跑五轮取中位数并验哈希。受控的大文件要求达到旧引擎吞吐的 90%；真实 Bing 整月样本单列，复查已记录的约 53% 差距 |
+| 5 | 重新打包当前界面并在 GNOME 和 KDE 运行 | 检查同一 AppImage 的首页/预览/设置、菜单、托盘、定时与真实桌面；按平台存明暗截图 |
+| 6 | 交付本地未签名 Windows 文件给维护者，保留签名前副本 | 维护者签名后核验 Authenticode，Linux 复核 AppImage 摘要 |
+| 7 | 在本地用临时密钥演练失败回滚。维护者明确批准公开发布后，使用最终签名文件计算长度和 SHA-256 | 两站上传同一批文件，匿名回读并验证，再发布更新清单。分别验证大陆只访问 GitCode、海外只访问 GitHub 的发行链路 |
+
+仓库手动发布工作流接受维护者提供的已签 Windows 附件 SHA-256，使用 Windows 验证 Authenticode 后才继续。签名之前的测试摘要仅用于本地比对。普通构建与界面验收使用本地输出目录或 CI 构建产物。
+
+在仓库根目录执行以下命令可构建独立的本地 Windows 测试版，并测量正常启动后的画廊滚动。屏幕采样需要可见的原生窗口。指定 `-InputMode precision` 可改测细粒度滚动输入。
+
+```powershell
+./scripts/build-nsh-windows.ps1 -OutputDirectory target/nsh-local/windows
+./scripts/measure-windows-scroll.ps1 -Exe target/nsh-local/windows/BingWallpaperLib-v0.3.0-windows-x64.exe -OutputDir target/nsh-validation/scroll -NoFrameMonitor
+```
+
+## Release integrity
+
+The maintainer supplies Chinese and English release notes through the release workflow. Standalone signing reads the same two strings from `release-notes.json` (fields `zh` and `en`) next to the artifacts. The signed manifest carries the notes displayed by the verified replacement on restart.
+
+The client reads the selected provider's public release API. Before staging a newer package, it authenticates `signed-release.json`, checks the platform filename, and verifies the downloaded size and SHA-256. On installation a supervisor from the running version verifies a second copy on the installation volume. It keeps the previous executable or bundle until the new process opens its offline library. A startup failure restores the old installation. Real distribution-channel upgrade and rollback results belong in the validation record.
+
+Configure the release verification key through the build variable `BING_WALLPAPER_UPDATE_PUBLIC_KEY` (the unpadded base64url Ed25519 public key, JWK field `x`). The signer stays on the publishing machine. After uploading the same two final packages to both test releases, run the following from the repository root. The script anonymously reads every attachment from each provider before creating the identical signed manifest to upload last.
+
+```sh
+node --test scripts/sign-desktop-release.test.mjs
+node scripts/sign-desktop-release.mjs target/nsh-release 0.3.0 /path/to/test-ed25519-private.pem v0.3.0-rc.1
+```
+
+For a production release, omit the final tag argument and use the matching production key. The verifier requires the exact public release channel on both sites and rejects redirects outside the selected provider.
+
+After publishing the test envelope, run `node scripts/test-public-update.mjs v0.3.0-rc.1 /path/to/test-public-key.txt`. This creates a private predecessor build that selects only that prerelease, uses the native updater to download from each chosen site, and authenticates the staged file again on the installation volume.
+
+To reproduce the download performance comparison, build the `download_bench` example in release mode and run `node scripts/bench-download.mjs <benchmark-binary> <aria2c> [https-url]`. Omitting the URL starts the local per-connection-limited Range server. Each mode runs five times and all three modes must produce identical hashes.
+
+On Windows, `pwsh ./scripts/bench-month.ps1 -Engine <benchmark-binary> -Aria <aria2c> -Month 2026-02` measures a full month, including peak working set and each file's digest. The migration test runs with copies of settings, favorites, unfinished transfers and images under a temporary profile. From the repository root, run `node scripts/test-nsh-migration.mjs` with NSH on PATH or its absolute path in `NSH_BIN`.
+
+`pwsh ./scripts/test-windows-task-registration.ps1` registers two uniquely named Task Scheduler entries, checks their triggers, moves the test executable, runs both actions and removes the entries. `node scripts/rehearse-windows-update.mjs` builds private Windows test versions for a signed upgrade and rollback. Use the resulting executable with `scripts/test-windows-resident.ps1 -RehearsalExe <path>` to exercise background launch, close to tray and single-instance activation. The AppImage upgrade rehearsal runs in a disposable XDG desktop session in CI.
+
+
+
+Linux packaging also needs the Ubuntu/Debian `fonts-noto-cjk` package or an extracted package tree in `BING_NOTO_CJK_ROOT`. The AppImage carries the regular font collection and its license so Chinese archive titles, Japanese and Korean work on a minimal desktop.
+
+On a graphical host, run `node scripts/test-preview-memory.mjs` to measure decoded image memory while closing three real previews. It instruments a disposable copy of the native module and saves the native counters under `target/nsh-validation`.
+
+On Windows the daily switch updates immediately and saves the last selection in order. Daily registration uses Task Scheduler COM with the current user's normal privileges. The separate periodic task keeps its existing elevated run level. From the repository root, run `pwsh -File scripts/test-windows-task-registration.ps1 -DailyLatency` to measure registration and removal using temporary task names and an isolated profile. Windows retries transient sharing and access errors when replacing settings, using the same flushed temporary file for up to six retries with 315 ms of total backoff. The packaged daily completion test holds the settings file open briefly, then exercises the switch through Windows UI Automation while the scheduler lock is occupied.
+
+On Linux the periodic job uses wall-clock calendar events. A short headless check compares the configured interval with the start of the last successful run. Missed minutes produce one wallpaper change after wake. The hosted-runner test in `scripts/test-unix-task-registration.sh` registers daily and periodic jobs with the operating system, triggers their packaged entry points, and removes the test registrations.
+
+For CI distribution builds, dispatch **NSH native desktop acceptance** on the matching version tag with **distribution** enabled. Configure the repository variable `BING_WALLPAPER_UPDATE_PUBLIC_KEY` for both platforms. The publishing workflow takes the resulting acceptance run ID and redistributes those tested artifacts.
+
+GitCode pulls the public source from GitHub. Before publishing, compare `main` and the release tag on both sites with `git ls-remote`. If GitCode is behind, open **项目设置 → 仓库镜像 → Pull → 立即同步**. When the mirror has **覆盖分叉分支** enabled, check for GitCode-only commits before confirming. Verify the refs again after synchronization. Configure `GITCODE_TOKEN` in the protected `desktop-release` environment for release attachments. [GitCode mirror settings](https://docs.gitcode.com/docs/help/home/org_project/project_manage/project_settings/repository_mirroring/)
+
+Once the maintainer has approved both release pages, `node scripts/publish-desktop-assets.mjs ARTIFACT_DIR VERSION PRIVATE_KEY_FILE` verifies the Windows signature before its first network request. Local runs use Authenticode on Windows or `osslsigncode verify` on Linux. The protected workflow uses the digest from its Windows verification job. The script then uploads the same two files, verifies anonymous downloads, and publishes the signed manifest last. It reads `GH_TOKEN` and `GITCODE_TOKEN` on the publishing machine.
