@@ -143,12 +143,26 @@ pub struct Photo {
 
 impl Photo {
     pub fn download_file_stem(&self) -> String {
+        let raw = self.title.trim();
+        let generic = raw.is_empty() || matches!(raw.to_lowercase().as_str(),
+            "windows spotlight" | "windows 聚焦" | "windows 焦点" | "windows 焦點" |
+            "windows-søkelyset" | "windows-blickpunkt" | "windows à la une" |
+            "windows スポットライト" | "windows 추천" | "windows: интересное");
         let fallback = url::Url::parse(&self.url).ok()
             .and_then(|url| url.path_segments()?.next_back().map(str::to_owned))
             .and_then(|name| std::path::Path::new(&name).file_stem()?.to_str().map(str::to_owned))
-            .unwrap_or_else(|| "Windows Spotlight".to_string());
-        let title = crate::model::safe_wallpaper_title(if self.title.trim().is_empty() { &fallback } else { &self.title });
-        format!("spotlight-{} - {}", self.date, if title.is_empty() { "Windows Spotlight" } else { &title })
+            .map(|name| {
+                // Microsoft creative filenames include the subject after _ds_.
+                name.split_once("_ds_")
+                    .and_then(|(_, tail)| tail.split('_').next())
+                    .filter(|part| !part.is_empty())
+                    .map(str::to_owned).unwrap_or(name)
+            }).unwrap_or_default();
+        let title = crate::model::safe_wallpaper_title(if generic { &fallback } else { raw });
+        let title = if title.is_empty() {
+            format!("Windows Spotlight {}", self.id.strip_prefix("spotlight-").unwrap_or(&self.id).chars().take(12).collect::<String>())
+        } else { title };
+        format!("spotlight-{} - {}", self.date, title)
     }
 }
 

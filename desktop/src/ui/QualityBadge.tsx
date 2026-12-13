@@ -11,8 +11,8 @@ const cache = new Map<string, Pixels>();
 const pending = new Map<string, Promise<Pixels | null>>();
 const retryAt = new Map<string, number>();
 
-function originalSize(photo: Photo): Promise<Pixels | null> {
-  const key = photo.date + "|" + photo.preview;
+function originalSize(photo: Photo, source: string): Promise<Pixels | null> {
+  const key = source + "|" + photo.date + "|" + photo.preview;
   const cached = cache.get(key);
   if (cached) return Promise.resolve(cached);
   if ((retryAt.get(key) ?? 0) > Date.now()) return Promise.resolve(null);
@@ -48,11 +48,12 @@ export function QualityBadge(props: {photo: Photo; id: string}) {
   const pixels = signal<Pixels | null>(null);
   effect(() => {
     const p = props.photo;
+    const source = preferences()?.bing_download_source ?? "official";
     pixels.set(p.width && p.height ? [p.width, p.height] : null);
     if (p.id || (p.width && p.height)) return;
     let mounted = true;
     const timer = setTimeout(() => {
-      void originalSize(p).then(size => { if (mounted) pixels.set(size); });
+      void originalSize(p, source).then(size => { if (mounted) pixels.set(size); });
     }, 140);
     return () => { mounted = false; clearTimeout(timer); };
   });

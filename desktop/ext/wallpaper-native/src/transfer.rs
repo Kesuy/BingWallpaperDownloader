@@ -76,8 +76,9 @@ pub async fn bing_original_size(date: String) -> Result<String> {
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let _slot = SLOTS.acquire().await?;
     let entry = crate::catalog::entry(&date)?;
-    let url = url::Url::parse(&entry.download_url(DownloadResolution::Original))?;
-    ensure!(bing_asset(&url), "无效的必应原图地址");
+    let source = crate::preferences::load()?.bing_download_source;
+    let url = url::Url::parse(&bing_download_url(&entry, DownloadResolution::Original, source))?;
+    ensure!(bing_asset(&url) || ee123_asset(&url), "无效的必应原图地址");
     let mut response = image_client()?.get(url)
         .header(reqwest::header::RANGE, format!("bytes=0-{}", PREFIX - 1))
         .timeout(Duration::from_secs(7)).send().await?.error_for_status()?;
@@ -222,6 +223,81 @@ fn destination(
         .context("现有文件与下载目标冲突，已保留原文件")
 }
 
+// A photo ID lock prevents duplicate downloads of one image. A separate date
+// lock protects final filename allocation across different photos with equal
+// titles, including scheduled jobs in a different process.
+fn spotlight_save_lock(root: &Path, date: chrono::NaiveDate) -> Result<std::fs::File> {
+    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .open(root.join(".bing-downloads").join(format!("spotlight-names-{date}.lock")))?;
+    fs2::FileExt::lock_exclusive(&lock)?;
+    Ok(lock)
+}
+
+fn spotlight_regular(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
+}
+
+fn spotlight_destination(root: &Path, p: &crate::spotlight::Photo, variant: Option<(u32,u32)>) -> Result<(PathBuf,bool,Option<PathBuf>)> {
+    let legacy = root.join(format!("{}_{}.jpg", p.date, p.id));
+    let ext = if p.url.split('?').next().unwrap_or("").to_ascii_lowercase().ends_with(".png") { "png" } else { "jpg" };
+    let stem = p.download_file_stem();
+    let mut original = root.join(format!("{stem}.{ext}"));
+    let mut original_ready = false;
+    if spotlight_regular(&legacy) && check_original(&legacy, &p.id).is_ok() {
+        original = legacy;
+        original_ready = true;
+    } else {
+        for n in 1..=10000 {
+            original = if n == 1 { root.join(format!("{stem}.{ext}")) } else { root.join(format!("{stem} ({n}).{ext}")) };
+            if !original.try_exists()? { break; }
+            if spotlight_regular(&original) && check_original(&original,&p.id).is_ok() {
+                original_ready = true;
+                break;
+            }
+            ensure!(n < 10000, "无法分配不重复的聚焦文件名");
+        }
+    }
+    if let Some((w,h)) = variant {
+        let marker = spotlight_variant_marker(root,p,(w,h));
+        // Only trust a filename recorded after a successful save.
+        if let Ok(name) = std::fs::read_to_string(marker) {
+            let candidate = root.join(&name);
+            if candidate.parent() == Some(root) && spotlight_regular(&candidate)
+                && validate_image(&candidate).is_ok_and(|size| size == (w,h)) {
+                return Ok((candidate,true,None));
+            }
+        }
+        for n in 1..=10000 {
+            let candidate = if n == 1 { original.with_extension(format!("{w}x{h}.jpg")) }
+                else { root.join(format!("{stem} ({n}).{w}x{h}.jpg")) };
+            if !candidate.try_exists()? {
+                return Ok((candidate,false,original_ready.then_some(original)));
+            }
+        }
+        anyhow::bail!("无法分配不重复的聚焦文件名");
+    }
+    Ok((original,original_ready,None))
+}
+
+fn spotlight_variant_marker(root: &Path,p: &crate::spotlight::Photo,(w,h):(u32,u32)) -> PathBuf {
+    root.join(".bing-downloads").join(format!("{}-{w}x{h}.saved-name",p.id))
+}
+
+fn remember_spotlight_variant(root: &Path,p: &crate::spotlight::Photo,size:(u32,u32),path:&Path) -> Result<()> {
+    let name = path.file_name().and_then(|n|n.to_str()).context("无效的壁纸文件名")?;
+    paths::write_atomic(&spotlight_variant_marker(root,p,size),name.as_bytes())
+}
+
+fn save_spotlight_variant(root:&Path,p:&crate::spotlight::Photo,original:&Path,size:(u32,u32),control:&tokio::sync::watch::Sender<crate::queue::State>) -> Result<(PathBuf,bool)> {
+    // Hold the date lock only during final allocation and save, never during network I/O.
+    let _name_lock = spotlight_save_lock(root,p.date)?;
+    let (path,existing,_) = spotlight_destination(root,p,Some(size))?;
+    if existing { crate::queue::commit(control)?; return Ok((path,true)); }
+    save_variant(original,&path,size,control)?;
+    remember_spotlight_variant(root,p,size,&path)?;
+    Ok((path,false))
+}
+
 pub async fn download(entry: WallpaperEntry, settings: AppSettings) -> Result<PathBuf> {
     Ok(download_with_status(entry, settings).await?.0)
 }
@@ -266,54 +342,16 @@ pub async fn controlled_download(
         ImageSource::Spotlight(p) => spotlight_variant(p.width, p.height, resolution),
         ImageSource::Bing(_) => None,
     };
-    let (final_path, existing, local_original, entry) = tokio::task::spawn_blocking(move || match entry {
+    let selection_root = root.clone();
+    let (final_path, existing, local_original, entry) = tokio::task::spawn_blocking(move || {
+        let root = selection_root;
+        match entry {
         ImageSource::Bing(p) => destination(&root, &p, resolution)
             .map(|(path, ready)| (path, ready, None, ImageSource::Bing(p))),
         ImageSource::Spotlight(p) => {
-            let legacy = root.join(format!("{}_{}.jpg", p.date, p.id));
-            let ext = if p.url.split('?').next().unwrap_or("").to_ascii_lowercase().ends_with(".png") { "png" } else { "jpg" };
-            let stem = p.download_file_stem();
-            let mut original = root.join(format!("{stem}.{ext}"));
-            // Keep old originals reusable, and never overwrite a different same-day/title photo.
-            if legacy.is_file() && check_original(&legacy, &p.id).is_ok() {
-                original = legacy;
-            } else {
-                for n in 2..=10000 {
-                    if !original.try_exists()? || (std::fs::symlink_metadata(&original)?.file_type().is_file() && check_original(&original, &p.id).is_ok()) { break; }
-                    original = root.join(format!("{stem} ({n}).{ext}"));
-                }
-            }
-            let path = if let Some((w,h)) = variant {
-                // Identity sidecar keeps resized variants distinct even when original titles collide.
-                let marker = root.join(".bing-downloads").join(format!("{}-{w}x{h}.name",p.id));
-                let mut candidate = original.with_extension(format!("{w}x{h}.jpg"));
-                let previous = std::fs::read_to_string(&marker).unwrap_or_default();
-                let matches = candidate.file_name().and_then(|n| n.to_str()) == Some(previous.as_str());
-                if !matches {
-                    for n in 2..=10000 {
-                        if !candidate.try_exists()? { break; }
-                        candidate = root.join(format!("{stem} ({n}).{w}x{h}.jpg"));
-                    }
-                    if !candidate.try_exists()? {
-                        std::fs::write(&marker, candidate.file_name().and_then(|n| n.to_str()).context("无效的壁纸文件名")?)?;
-                    }
-                }
-                candidate
-            } else { original.clone() };
-            let existing = path.try_exists()?;
-            if existing {
-                ensure!(std::fs::symlink_metadata(&path)?.file_type().is_file(), "壁纸目标不是普通文件");
-                if let Some(size) = variant {
-                    ensure!(validate_image(&path)? == size, "本地聚焦壁纸尺寸不符，已保留原文件");
-                } else {
-                    check_original(&path, &p.id)?;
-                }
-            } else if variant.is_some() && original.try_exists()? {
-                ensure!(std::fs::symlink_metadata(&original)?.file_type().is_file(), "壁纸目标不是普通文件");
-                check_original(&original, &p.id)?;
-                return Ok((path, false, Some(original), ImageSource::Spotlight(p)));
-            }
-            Ok((path, existing, None, ImageSource::Spotlight(p)))
+            let (path, existing, original) = spotlight_destination(&root, &p, variant)?;
+            Ok((path, existing, original, ImageSource::Spotlight(p)))
+        }
         }
     })
     .await??;
@@ -321,11 +359,12 @@ pub async fn controlled_download(
         queue::commit(&control)?;
         return Ok((final_path, true));
     }
-    if let (Some(original), Some(size)) = (local_original, variant) {
+    if let (Some(original), Some(size), ImageSource::Spotlight(p)) = (local_original, variant, &entry) {
+        let p = p.clone();
         return tokio::task::spawn_blocking(move || {
-            save_variant(&original, &final_path, size, &control)?;
+            let result = save_spotlight_variant(&root,&p,&original,size,&control);
             drop(lock);
-            Ok((final_path, false))
+            result
         }).await?;
     }
     // A card, carousel and explicit save of the same original share one request.
@@ -365,6 +404,16 @@ pub async fn controlled_download(
         let dimensions = validate_image(&temp)?;
         if let ImageSource::Spotlight(photo) = &entry {
             ensure!(dimensions == (photo.width, photo.height), "聚焦原图尺寸不符");
+            check_original(&temp,&photo.id)?;
+            if let Some(size) = variant {
+                return save_spotlight_variant(&root,photo,&temp,size,&control);
+            }
+            let _name_lock = spotlight_save_lock(&root,photo.date)?;
+            let (path,existing,_) = spotlight_destination(&root,photo,None)?;
+            queue::commit(&control)?;
+            if existing { return Ok((path,true)); }
+            temp.persist_noclobber(&path).context("无法保存下载的聚焦壁纸")?;
+            return Ok((path,false));
         }
         let variant = if matches!(entry, ImageSource::Bing(_)) && bing_source == BingDownloadSource::Ee123 {
             ensure!(dimensions.0 > 2900, "第三方来源未返回 UHD 壁纸");
@@ -800,6 +849,35 @@ mod tests {
         assert_eq!(transfer_key("2026-12-12-FourK.part"), Some("2026-12-12"));
         assert_eq!(transfer_key("spotlight-invalid-cdn.part"), None);
         assert_eq!(transfer_key("update.partial"), None);
+    }
+
+    #[test]
+    fn spotlight_generic_titles_and_same_name_originals_do_not_collide() {
+        use sha2::{Digest,Sha256};
+        let dir = tempfile::tempdir().unwrap();
+        let make = |subject:&str, color:u8, title:&str| {
+            let bytes = vec![color; 16];
+            let id = format!("spotlight-{:x}",Sha256::digest(&bytes));
+            let photo: crate::spotlight::Photo = serde_json::from_value(serde_json::json!({
+                "id":id,"date":"2026-12-12","url":format!("https://res.public.onecdn.static.microsoft/creativeservice/uuid_desktop-b020_ds_{subject}_gettyimages-1_3840x2160.jpg"),
+                "width":3840,"height":2160,"title":title,"description":"","copyright":""
+            })).unwrap();
+            (photo,bytes)
+        };
+        let (a,bytes) = make("icebergs",1,"Windows Spotlight");
+        let (b,_) = make("angkorwat",2,"Windows 焦點");
+        assert_eq!(a.download_file_stem(),"spotlight-2026-12-12 - icebergs");
+        assert_eq!(b.download_file_stem(),"spotlight-2026-12-12 - angkorwat");
+        let (c,other) = make("icebergs",3,"Windows Spotlight");
+        let (path,_,_) = spotlight_destination(dir.path(),&a,None).unwrap();
+        assert_eq!(spotlight_destination(dir.path(),&c,None).unwrap().0,path);
+        std::fs::write(&path,bytes).unwrap();
+        let (second,ready,_) = spotlight_destination(dir.path(),&c,None).unwrap();
+        assert!(!ready && second != path);
+        assert!(second.ends_with("spotlight-2026-12-12 - icebergs (2).jpg"));
+        std::fs::write(&second,other).unwrap();
+        assert_eq!(spotlight_destination(dir.path(),&c,None).unwrap(),(second,true,None));
+        assert_eq!(spotlight_destination(dir.path(),&a,None).unwrap(),(path,true,None));
     }
 
     #[test]
