@@ -7,24 +7,26 @@ from PySide6.QtGui import QImageReader, QPixmap, QDesktopServices
 from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QHBoxLayout, QFileDialog, QDateEdit, QPlainTextEdit, QListWidget, QLabel, QMessageBox
 from qfluentwidgets import FluentWindow, FluentIcon, SubtitleLabel, BodyLabel, PrimaryPushButton, PushButton, LineEdit, CheckBox, ProgressBar, ComboBox, Theme, setTheme
 from downloader import FIRST_DATE, existing_dates, Control, Cancelled, download
-from spotlight import download_spotlight, saved_ids
+from spotlight import download_spotlight, picture_files
+from archive import ArchivePage
 
 class Worker(QThread):
     log = Signal(str)
     progress = Signal(int, int)
     result = Signal(str)
-    def __init__(self, start, end, folder, exif, source, parent):
+    def __init__(self, start, end, folder, exif, source, parent, selected=None):
         super().__init__(parent)
         self.args = (start, end, folder)
         self.exif = exif
         self.source = source
+        self.selected = selected
         self.control = Control()
     def run(self):
         try:
             if self.source == 0:
                 c = download(*self.args, self.control, self.exif, self.log.emit, self.progress.emit)
             else:
-                c = download_spotlight(*self.args, self.control, self.log.emit, self.progress.emit)
+                c = download_spotlight(*self.args, self.control, self.log.emit, self.progress.emit, [self.selected] if self.selected else None)
             self.result.emit(f"完成：成功 {c['ok']}，跳过 {c['skipped']}，失败 {c['failed']}")
         except Cancelled:
             self.result.emit("已停止，保留已下载图片")
@@ -34,8 +36,8 @@ class Worker(QThread):
 class Window(FluentWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("必应壁纸下载器 v1.1.0")
-        self.resize(900, 700)
+        self.setWindowTitle("必应壁纸下载器 v1.2.0")
+        self.resize(1080, 760)
         self.setMinimumSize(760, 580)
         self.settings = QSettings("Kesuy", "BingWallpaperDownloader")
         self.worker = None
@@ -105,6 +107,9 @@ class Window(FluentWindow):
         self.logs.setMaximumBlockCount(3000)
         v.addWidget(self.logs, 1)
         self.gallery, g = self.page("gallery", "本地壁纸")
+        self.local_source = ComboBox()
+        self.local_source.addItems(["必应每日壁纸", "Windows 聚焦壁纸"])
+        g.addWidget(self.local_source)
         row = QHBoxLayout()
         b = PushButton("刷新列表")
         b.clicked.connect(self.refresh_gallery)
@@ -130,14 +135,22 @@ class Window(FluentWindow):
         theme.setCurrentIndex(max(0, theme.findText(mode)))
         theme.currentTextChanged.connect(self.apply_theme)
         c.addWidget(theme)
-        c.addWidget(BodyLabel("v1.1.0 · GPL-3.0 · 第三方数据源 bing.ee123.net"))
+        c.addWidget(BodyLabel("v1.2.0 · GPL-3.0 · 第三方数据源 bing.ee123.net"))
         c.addStretch()
-        self.addSubInterface(self.download_page, FluentIcon.DOWNLOAD, "壁纸下载")
+        self.bing_archive = ArchivePage(0,self)
+        self.spotlight_archive = ArchivePage(1,self)
+        self.bing_archive.download.connect(self.archive_download)
+        self.spotlight_archive.download.connect(self.archive_download)
+        self.addSubInterface(self.bing_archive, FluentIcon.PHOTO, "必应归档")
+        self.addSubInterface(self.spotlight_archive, FluentIcon.PHOTO, "聚焦归档")
+        self.addSubInterface(self.download_page, FluentIcon.DOWNLOAD, "下载中心")
         self.addSubInterface(self.gallery, FluentIcon.FOLDER, "本地壁纸")
         self.addSubInterface(self.config, FluentIcon.SETTING, "设置")
         self.apply_theme(mode)
         self.source.currentIndexChanged.connect(self.source_changed)
+        self.local_source.currentIndexChanged.connect(self.refresh_gallery)
         self.source_changed(0)
+        self.switchTo(self.download_page)
         self.busy(False)
 
     def page(self, name, title):
@@ -159,11 +172,11 @@ class Window(FluentWindow):
             self.folder.setText(d)
             self.refresh()
 
-    def active_folder(self):
+    def active_folder(self, source=None):
         root = self.folder.text().strip()
         if not root:
             return ""
-        return str(Path(root) / "Spotlight") if self.source.currentIndex() == 1 else root
+        return str(Path(root) / "Spotlight") if (self.source.currentIndex() if source is None else source) == 1 else root
 
     def update_date_controls(self, *_):
         running = self.worker is not None
@@ -180,7 +193,7 @@ class Window(FluentWindow):
     def update_stats(self):
         folder = self.active_folder()
         if self.source.currentIndex() == 1:
-            count = len(saved_ids(folder)) if folder else 0
+            count = len(picture_files(folder)) if folder else 0
             self.stats.setText(f"已下载 {count} 张聚焦壁纸")
             return set()
         days = existing_dates(folder) if folder else set()
@@ -199,20 +212,20 @@ class Window(FluentWindow):
         self.start.setDate(QDate(start.year,start.month,start.day))
         self.end.setDate(QDate.currentDate())
 
-    def refresh_gallery(self):
+    def refresh_gallery(self, *_):
         self.items.clear()
         self.preview.setText("选择图片预览")
         if not self.folder.text().strip():
             return
         try:
-            self.items.addItems(sorted([p.name for p in Path(self.active_folder()).iterdir() if p.is_file() and p.suffix.lower() in (".jpg",".jpeg",".png")],reverse=True))
+            self.items.addItems(sorted([p.name for p in Path(self.active_folder(self.local_source.currentIndex())).iterdir() if p.is_file() and p.suffix.lower() in (".jpg",".jpeg",".png")],reverse=True))
         except OSError:
             pass
 
     def preview_image(self,name):
         if not name:
             return
-        reader = QImageReader(str(Path(self.active_folder())/name))
+        reader = QImageReader(str(Path(self.active_folder(self.local_source.currentIndex()))/name))
         size = reader.size()
         if size.isValid():
             size.scale(max(240,self.preview.width()-10),max(180,self.preview.height()-10),Qt.AspectRatioMode.KeepAspectRatio)
@@ -225,7 +238,7 @@ class Window(FluentWindow):
 
     def open_folder(self):
         if self.folder.text().strip():
-            p = Path(self.active_folder())
+            p = Path(self.active_folder(self.local_source.currentIndex()))
             try:
                 p.mkdir(parents=True,exist_ok=True)
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(p.resolve())))
@@ -239,7 +252,19 @@ class Window(FluentWindow):
         self.stop.setEnabled(value)
         self.update_date_controls()
 
-    def start_download(self):
+    def archive_download(self,source,row):
+        if self.worker:
+            QMessageBox.information(self,"下载中","请先完成或停止当前任务")
+            return
+        self.source.setCurrentIndex(source)
+        d = QDate.fromString(row["date"],"yyyy-MM-dd")
+        self.unlimited.setChecked(False)
+        self.start.setDate(d)
+        self.end.setDate(d)
+        self.switchTo(self.download_page)
+        self.start_download(selected=row)
+
+    def start_download(self, checked=False, selected=None):
         if self.worker:
             return
         folder = self.active_folder()
@@ -252,7 +277,7 @@ class Window(FluentWindow):
         self.logs.clear()
         self.bar.setValue(0)
         self.status.setText("下载中")
-        self.worker = Worker(start,end,folder,self.exif.isChecked(),self.source.currentIndex(),self)
+        self.worker = Worker(start,end,folder,self.exif.isChecked(),self.source.currentIndex(),self,selected)
         self.worker.log.connect(self.logs.appendPlainText)
         self.worker.progress.connect(self.progress)
         self.worker.result.connect(self.status.setText)
@@ -292,6 +317,7 @@ class Window(FluentWindow):
         self.pause.setText("暂停")
         self.busy(False)
         self.update_stats()
+        self.local_source.setCurrentIndex(self.source.currentIndex())
         self.refresh_gallery()
 
     def closeEvent(self,event):
@@ -299,6 +325,11 @@ class Window(FluentWindow):
             self.cancel()
             event.ignore()
         else:
+            a = self.bing_archive.stop()
+            b = self.spotlight_archive.stop()
+            if not (a and b):
+                event.ignore()
+                return
             self.settings.sync()
             super().closeEvent(event)
 
@@ -306,6 +337,7 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     window = Window()
     if "--smoke-test" in sys.argv:
+        assert window.bing_archive.source == 0 and window.spotlight_archive.source == 1
         assert window.unlimited.isChecked() and not window.start.isEnabled()
         assert window.end.date() == QDate.currentDate()
         window.source.setCurrentIndex(1)

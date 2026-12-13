@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from PIL import Image
-from spotlight import merge_rows, inspect, saved_ids, trusted
+from spotlight import merge_rows, inspect, saved_ids, trusted, spotlight_filename
 
 class SpotlightTests(unittest.TestCase):
     def test_same_day_multiple_and_same_hash_merge(self):
@@ -25,7 +25,18 @@ class SpotlightTests(unittest.TestCase):
             inspect(raw,"a"*64)
     def test_saved_ids_and_hosts(self):
         with TemporaryDirectory() as d:
-            Path(d,"2026-12-13 - title ["+"b"*64+"].jpg").touch()
-            self.assertEqual(saved_ids(d),{"b"*64})
+            raw = b"test bytes"
+            Path(d,"spotlight-2026-12-13 - title.jpg").write_bytes(raw)
+            self.assertEqual(saved_ids(d),{hashlib.sha256(raw).hexdigest()})
         self.assertFalse(trusted("https://evil.example/image.jpg","image"))
         self.assertTrue(trusted("https://ia800100.us.archive.org/file.jpg","image"))
+
+    def test_filename_and_collision(self):
+        row = {"date":"2026-12-13","title":"警戒的美洲驼","url":"https://res.public.onecdn.static.microsoft/original.jpg"}
+        with TemporaryDirectory() as d:
+            name = spotlight_filename(row,".jpg",d)
+            self.assertEqual(name,"spotlight-2026-12-13 - 警戒的美洲驼.jpg")
+            Path(d,name).touch()
+            self.assertEqual(spotlight_filename(row,".jpg",d),"spotlight-2026-12-13 - 警戒的美洲驼 (2).jpg")
+            row["title"] = ""
+            self.assertEqual(spotlight_filename(row,".jpg",d),"spotlight-2026-12-13 - original.jpg")

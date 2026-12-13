@@ -5,11 +5,13 @@ Protocol and index format documented by pandaligx/bing-wallpaper-lib
 """
 import hashlib
 import json
+import os
+import tempfile
 import re
 from datetime import date
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlsplit, urljoin
+from urllib.parse import urlsplit, urljoin, unquote
 import requests
 from PIL import Image
 from downloader import Cancelled, clean_title, save_image
@@ -31,6 +33,8 @@ def trusted(url, kind):
         return False
     if kind == "index":
         return h == "raw.githubusercontent.com" and p.path.startswith("/pandaligx/bing-wallpaper-lib/main/assets/data/")
+    if kind == "bingpreview":
+        return h in {"cn.bing.com", "www.bing.com", "bing.com", "th.bing.com"}
     if kind == "feed":
         return h == "fd.api.iris.microsoft.com" and p.path == "/v4/api/selection"
     if kind == "live":
@@ -77,17 +81,70 @@ def merge_rows(groups):
                         old["date"] = row["date"]
                     if not old.get("title") and row.get("title"):
                         old["title"] = row["title"]
+                    if not old.get("card") and row.get("card"):
+                        old["card"] = row["card"]
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue
     return sorted(result.values(), key=lambda r: (r["date"],r["id"]), reverse=True)
 
+def picture_files(folder):
+    return [p for p in Path(folder).glob("*") if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg", ".png")]
+
+def load_hash_index(folder):
+    root = Path(folder)
+    try:
+        old = json.loads((root / ".spotlight-index.json").read_text(encoding="utf-8"))
+        if not isinstance(old, dict):
+            old = {}
+    except (OSError, ValueError):
+        old = {}
+    result = {}
+    for p in picture_files(root):
+        try:
+            st = p.stat()
+            item = old.get(p.name, {})
+            if (isinstance(item,dict) and item.get("size") == st.st_size and item.get("mtime") == st.st_mtime_ns
+                    and re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256","")))):
+                result[p.name] = item
+                continue
+            h = hashlib.sha256()
+            with p.open("rb") as f:
+                for block in iter(lambda: f.read(1024*1024), b""):
+                    h.update(block)
+            result[p.name] = {"sha256":h.hexdigest(),"size":st.st_size,"mtime":st.st_mtime_ns}
+        except OSError:
+            continue
+    return result
+
+def write_hash_index(folder, index):
+    root = Path(folder)
+    fd, path = tempfile.mkstemp(dir=root, suffix=".index-part")
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            json.dump(index,f,ensure_ascii=False)
+        os.replace(path,root/".spotlight-index.json")
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
+
 def saved_ids(folder):
-    found = set()
-    for p in Path(folder).glob("*"):
-        m = FILE_RE.search(p.name)
-        if p.is_file() and m:
-            found.add(m.group(1).lower())
-    return found
+    return {v["sha256"] for v in load_hash_index(folder).values()}
+
+def original_title(row):
+    title = str(row.get("title") or "").strip()
+    if not title:
+        title = Path(unquote(urlsplit(row["url"]).path)).stem
+    return clean_title(title) or "Windows 聚焦"
+
+def spotlight_filename(row, ext, folder):
+    title = original_title(row)[:100].rstrip(" .")
+    prefix = f"spotlight-{row['date']} - {title}"
+    candidate = prefix + ext
+    n = 2
+    while (Path(folder)/candidate).exists():
+        candidate = f"{prefix} ({n}){ext}"
+        n += 1
+    return candidate
 
 def inspect(raw, expected=None):
     digest = hashlib.sha256(raw).hexdigest()
@@ -132,28 +189,31 @@ def live_rows(s, control, log):
             log(f"[WARN] 聚焦实时接口 {country}：{exc}")
     return rows,raw_cache
 
-def download_spotlight(start,end,folder,control,log,progress):
+def download_spotlight(start,end,folder,control,log,progress,selected_rows=None):
     if start > end or end > date.today():
         raise ValueError("日期范围无效")
     Path(folder).mkdir(parents=True,exist_ok=True)
-    known = saved_ids(folder)
+    index = load_hash_index(folder)
+    known = {v['sha256'] for v in index.values()}
     counts = {"ok":0,"skipped":0,"failed":0}
     groups = []
     with requests.Session() as s:
         s.headers.update({"User-Agent":"BingWallpaperDownloader/1.1"})
-        for index in INDEXES:
+        for index_name in (() if selected_rows is not None else INDEXES):
             try:
-                obj = json.loads(fetch(s,INDEX_ROOT+index,"index",control,16*1024*1024))
+                obj = json.loads(fetch(s,INDEX_ROOT+index_name,"index",control,16*1024*1024))
                 if obj["version"] != 1 or not isinstance(obj["images"],list):
                     raise ValueError("未知索引格式")
                 groups.append(obj["images"])
-                log(f"[INDEX] {index}：{len(obj['images'])} 条")
+                log(f"[INDEX] {index_name}：{len(obj['images'])} 条")
             except Cancelled:
                 raise
             except Exception as exc:
-                log(f"[WARN] 索引读取失败 {index}：{exc}")
+                log(f"[WARN] 索引读取失败 {index_name}：{exc}")
         cache = {}
-        if end == date.today():
+        if selected_rows is not None:
+            groups.append(selected_rows)
+        elif end == date.today():
             rows,cache = live_rows(s,control,log)
             if rows:
                 groups.append(rows)
@@ -177,11 +237,16 @@ def download_spotlight(start,end,folder,control,log,progress):
                             if raw is None:
                                 raw = fetch(s,url,"image",control,40*1024*1024)
                             _,w,h,ext = inspect(raw,digest)
-                            title = clean_title(str(row.get("title") or "Windows 聚焦")) or "Windows 聚焦"
-                            filename = f"{row['date']} - {title[:55]} [{digest}]{ext}"
+                            filename = spotlight_filename(row,ext,folder)
                             control.checkpoint()
                             save_image(folder,filename,raw,date.fromisoformat(row["date"]),False,log)
                             known.add(digest)
+                            stat = (Path(folder)/filename).stat()
+                            index[filename] = {"sha256":digest,"size":stat.st_size,"mtime":stat.st_mtime_ns}
+                            try:
+                                write_hash_index(folder,index)
+                            except OSError as exc:
+                                log(f"[WARN] 去重索引保存失败，下次将重新扫描：{exc}")
                             counts["ok"] += 1
                             log(f"[OK] {filename} ({w}x{h})")
                             success = True
@@ -199,6 +264,10 @@ def download_spotlight(start,end,folder,control,log,progress):
             progress(i,total)
             if control.cancelled.wait(.2):
                 raise Cancelled()
+    try:
+        write_hash_index(folder,index)
+    except OSError as exc:
+        log(f"[WARN] 去重索引保存失败：{exc}")
     if not rows:
         log("[INFO] 所选日期没有可用聚焦记录")
     return counts
