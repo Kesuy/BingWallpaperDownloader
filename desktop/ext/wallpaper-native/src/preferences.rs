@@ -33,6 +33,7 @@ pub fn update(patch: &str) -> Result<String> {
             matches!(
                 key.as_str(),
                 "download_resolution"
+                    | "bing_download_source"
                     | "wallpaper_target"
                     | "download_dir"
                     | "theme_preference"

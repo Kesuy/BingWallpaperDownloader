@@ -215,6 +215,13 @@ export function Settings() {
               </GlassToolbar>
             </View>
             <ChoiceField
+              id="bing-download-source"
+              label={t("Bing download source")}
+              value={s().bing_download_source ?? "official"}
+              items={choices([["official", "Official Bing CDN"], ["ee123", "bing.ee123.net"]])}
+              choose={(v) => save({ bing_download_source: v as Preferences["bing_download_source"] })}
+            />
+            <ChoiceField
               id="resolution"
               label={t("Global resolution")}
               value={s().download_resolution}

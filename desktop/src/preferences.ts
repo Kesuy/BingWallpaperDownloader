@@ -12,6 +12,7 @@ export interface Preferences {
   theme_preference: "system" | "light" | "dark";
   download_dir: string | null;
   download_resolution: string;
+  bing_download_source?: "official" | "ee123";
   wallpaper_target: { type: string; monitor_id?: string };
   startup_enabled: boolean;
   background_resident_enabled: boolean;
@@ -72,6 +73,8 @@ const keys =
 keys.push("Speed", "Remaining");
 export const monthNames = "January February March April May June July August September October November December".split(" ");
 const extras: Record<string, string[]> = {
+  "Bing download source": ["必应下载来源", "Bing ダウンロード元", "Bing 다운로드 소스", "Источник загрузки Bing", "Source de téléchargement Bing"],
+  "Official Bing CDN": ["必应官方 CDN", "Bing 公式 CDN", "Bing 공식 CDN", "Официальный CDN Bing", "CDN officiel Bing"],
   "Search wallpapers": ["搜索壁纸", "壁紙を検索", "배경 화면 검색", "Поиск обоев", "Rechercher un fond d’écran"],
   "Title, place or date": ["标题、地点或日期", "タイトル、場所、日付", "제목, 장소 또는 날짜", "Название, место или дата", "Titre, lieu ou date"],
   "File name": ["文件名", "ファイル名", "파일 이름", "Имя файла", "Nom du fichier"],

@@ -141,6 +141,17 @@ pub struct Photo {
     markets: Vec<String>,
 }
 
+impl Photo {
+    pub fn download_file_stem(&self) -> String {
+        let fallback = url::Url::parse(&self.url).ok()
+            .and_then(|url| url.path_segments()?.next_back().map(str::to_owned))
+            .and_then(|name| std::path::Path::new(&name).file_stem()?.to_str().map(str::to_owned))
+            .unwrap_or_else(|| "Windows Spotlight".to_string());
+        let title = crate::model::safe_wallpaper_title(if self.title.trim().is_empty() { &fallback } else { &self.title });
+        format!("spotlight-{} - {}", self.date, if title.is_empty() { "Windows Spotlight" } else { &title })
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Index {
     version: u32,

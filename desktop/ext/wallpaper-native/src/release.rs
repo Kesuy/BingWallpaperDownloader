@@ -131,6 +131,9 @@ fn platform_package() -> Result<(&'static str, &'static str, &'static str)> {
 }
 
 pub async fn check(source: Source, download: bool) -> Result<String> {
+    if option_env!("BING_WALLPAPER_UPDATE_PUBLIC_KEY").is_none_or(str::is_empty) {
+        return Ok(serde_json::json!({"state":"current","provider":"Custom build (updates disabled)"}).to_string());
+    }
     match check_release(source, download).await {
         Err(e) if e.is::<crate::regional_http::Limited>() => {
             let limited = e.downcast::<crate::regional_http::Limited>()?;

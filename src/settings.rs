@@ -59,6 +59,15 @@ impl WallpaperTarget {
     }
 }
 
+/// 必应图片下载来源；归档与聚焦数据源不受影响。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BingDownloadSource {
+    #[default]
+    Official,
+    Ee123,
+}
+
 /// 下载/设置桌面壁纸时使用的全局图片分辨率。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -191,6 +200,8 @@ pub struct AppSettings {
     pub wallpaper_target: WallpaperTarget,
     #[serde(default)]
     pub download_resolution: DownloadResolution,
+    #[serde(default)]
+    pub bing_download_source: BingDownloadSource,
     /// 是否创建系统托盘图标并保持后台能力；默认关闭。
     #[serde(default = "default_background_resident_enabled")]
     pub background_resident_enabled: bool,
@@ -261,6 +272,7 @@ impl Default for AppSettings {
             language: LanguagePreference::default(),
             wallpaper_target: WallpaperTarget::default(),
             download_resolution: DownloadResolution::default(),
+            bing_download_source: BingDownloadSource::default(),
             background_resident_enabled: true,
             startup_enabled: false,
             auto_wallpaper_enabled: false,

@@ -21,6 +21,13 @@ pub struct WallpaperEntry {
 }
 
 impl WallpaperEntry {
+    /// Custom archive name: date and original description, without headline or credit.
+    pub fn download_file_name(&self) -> String {
+        let title = safe_wallpaper_title(copyright_prefix(&self.title));
+        let title = if title.is_empty() { bing_id_title_part(&self.url) } else { title };
+        if title.is_empty() { format!("{}.jpg", self.date) } else { format!("{} - {}.jpg", self.date, title) }
+    }
+
     pub fn date_heading(&self) -> String {
         let date = self.date.format("%Y-%m-%d");
         match self.headline.as_deref().map(str::trim) {
@@ -141,6 +148,14 @@ impl WallpaperEntry {
             "{prefix}_{size}.jpg&rf=LaDigue_{size}.jpg&pid=hp&w={width}&h={height}"
         ))
     }
+}
+
+pub fn safe_wallpaper_title(value: &str) -> String {
+    value.chars().map(|ch| match ch {
+        '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+        c if c.is_control() => ' ',
+        c => c,
+    }).take(100).collect::<String>().trim_matches(|c:char| c.is_whitespace() || matches!(c,'.'|'_'|'('|'（'|'['|'【')).to_string()
 }
 
 fn join_filename_parts<const N: usize>(parts: [&str; N]) -> String {

@@ -1,7 +1,7 @@
 use crate::{
     model::WallpaperEntry,
     paths,
-    settings::{AppSettings, DownloadResolution},
+    settings::{AppSettings, BingDownloadSource, DownloadResolution},
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use fs2::FileExt;
@@ -35,6 +35,18 @@ fn bing_asset(url: &url::Url) -> bool {
     url.scheme() == "https" && url.host_str().is_some_and(|h| h == "bing.com" || h.ends_with(".bing.com"))
 }
 
+fn ee123_asset(url: &url::Url) -> bool {
+    url.scheme() == "https" && url.host_str() == Some("bing.ee123.net")
+        && url.port_or_known_default() == Some(443) && url.username().is_empty() && url.password().is_none()
+}
+
+fn bing_download_url(photo: &WallpaperEntry, resolution: DownloadResolution, source: BingDownloadSource) -> String {
+    match source {
+        BingDownloadSource::Official => photo.download_url(resolution),
+        BingDownloadSource::Ee123 => format!("https://bing.ee123.net/img/?date={}&size=UHD&imgtype=jpg", photo.date.format("%Y%m%d")),
+    }
+}
+
 pub(crate) fn image_client() -> Result<&'static reqwest::Client> {
     static CLIENT: std::sync::LazyLock<Result<reqwest::Client, reqwest::Error>> =
         std::sync::LazyLock::new(|| {
@@ -44,6 +56,7 @@ pub(crate) fn image_client() -> Result<&'static reqwest::Client> {
                     let url = step.url();
                     if step.previous().len() < 8 && step.previous().first().is_some_and(|first| {
                         (bing_asset(first) && bing_asset(url)) ||
+                            (ee123_asset(first) && (ee123_asset(url) || bing_asset(url))) ||
                             (crate::spotlight::allowed(first) && crate::spotlight::allowed(url))
                     })
                     {
@@ -164,7 +177,7 @@ fn destination(
     entry: &WallpaperEntry,
     resolution: DownloadResolution,
 ) -> Result<(PathBuf, bool)> {
-    let original = root.join(entry.file_name());
+    let original = root.join(entry.download_file_name());
     let suffix = match resolution {
         DownloadResolution::Original => "uhd",
         DownloadResolution::FourK => "4k",
@@ -189,9 +202,6 @@ fn destination(
                 continue;
             }
         } else {
-            if resolution == DownloadResolution::Original && !known_resolution {
-                continue;
-            }
             available.get_or_insert_with(|| path.clone());
             continue;
         }
@@ -200,7 +210,7 @@ fn destination(
                 DownloadResolution::FourK => dimensions == (3840, 2160),
                 DownloadResolution::TwoK => dimensions == (2560, 1440),
                 DownloadResolution::OneK => dimensions == (1920, 1080),
-                DownloadResolution::Original => false,
+                DownloadResolution::Original => dimensions.0 > 2900,
             };
             if known_resolution || matches {
                 return Ok((path.clone(), true));
@@ -240,6 +250,7 @@ pub async fn controlled_download(
     let staging = root.join(".bing-downloads");
     std::fs::create_dir_all(&staging)?;
     let resolution = settings.download_resolution;
+    let bing_source = settings.bing_download_source;
     let id = match &entry {
         ImageSource::Bing(p) => p.date.to_string(),
         ImageSource::Spotlight(p) => p.id.clone(),
@@ -259,8 +270,36 @@ pub async fn controlled_download(
         ImageSource::Bing(p) => destination(&root, &p, resolution)
             .map(|(path, ready)| (path, ready, None, ImageSource::Bing(p))),
         ImageSource::Spotlight(p) => {
-            let original = root.join(format!("{}_{}.jpg", p.date, p.id));
-            let path = variant.map_or_else(|| original.clone(), |(w, h)| original.with_extension(format!("{w}x{h}.jpg")));
+            let legacy = root.join(format!("{}_{}.jpg", p.date, p.id));
+            let ext = if p.url.split('?').next().unwrap_or("").to_ascii_lowercase().ends_with(".png") { "png" } else { "jpg" };
+            let stem = p.download_file_stem();
+            let mut original = root.join(format!("{stem}.{ext}"));
+            // Keep old originals reusable, and never overwrite a different same-day/title photo.
+            if legacy.is_file() && check_original(&legacy, &p.id).is_ok() {
+                original = legacy;
+            } else {
+                for n in 2..=10000 {
+                    if !original.try_exists()? || (std::fs::symlink_metadata(&original)?.file_type().is_file() && check_original(&original, &p.id).is_ok()) { break; }
+                    original = root.join(format!("{stem} ({n}).{ext}"));
+                }
+            }
+            let path = if let Some((w,h)) = variant {
+                // Identity sidecar keeps resized variants distinct even when original titles collide.
+                let marker = root.join(".bing-downloads").join(format!("{}-{w}x{h}.name",p.id));
+                let mut candidate = original.with_extension(format!("{w}x{h}.jpg"));
+                let previous = std::fs::read_to_string(&marker).unwrap_or_default();
+                let matches = candidate.file_name().and_then(|n| n.to_str()) == Some(previous.as_str());
+                if !matches {
+                    for n in 2..=10000 {
+                        if !candidate.try_exists()? { break; }
+                        candidate = root.join(format!("{stem} ({n}).{w}x{h}.jpg"));
+                    }
+                    if !candidate.try_exists()? {
+                        std::fs::write(&marker, candidate.file_name().and_then(|n| n.to_str()).context("无效的壁纸文件名")?)?;
+                    }
+                }
+                candidate
+            } else { original.clone() };
             let existing = path.try_exists()?;
             if existing {
                 ensure!(std::fs::symlink_metadata(&path)?.file_type().is_file(), "壁纸目标不是普通文件");
@@ -306,9 +345,10 @@ pub async fn controlled_download(
             (temp, None, Some(media))
         }
         ImageSource::Bing(photo) => {
-            let temporary = format!("{}-{resolution:?}.part", photo.date);
-            let url = photo.download_url(resolution);
-            ensure!(bing_asset(&url::Url::parse(&url)?), "无效的壁纸原图地址");
+            let temporary = format!("{}-{resolution:?}-{bing_source:?}.part", photo.date);
+            let url = bing_download_url(photo, resolution, bing_source);
+            let parsed = url::Url::parse(&url)?;
+            ensure!(bing_asset(&parsed) || ee123_asset(&parsed), "无效的壁纸原图地址");
             let origin = tokio::select! {
                 result = probe(image_client()?, &url, None) => result?,
                 _ = receiver.changed() => { queue::check(*receiver.borrow())?; anyhow::bail!("任务已结束"); }
@@ -323,9 +363,17 @@ pub async fn controlled_download(
         }
         verify_download_ending(&temp)?;
         let dimensions = validate_image(&temp)?;
-        if let ImageSource::Spotlight(photo) = entry {
+        if let ImageSource::Spotlight(photo) = &entry {
             ensure!(dimensions == (photo.width, photo.height), "聚焦原图尺寸不符");
         }
+        let variant = if matches!(entry, ImageSource::Bing(_)) && bing_source == BingDownloadSource::Ee123 {
+            ensure!(dimensions.0 > 2900, "第三方来源未返回 UHD 壁纸");
+            match resolution {
+                DownloadResolution::Original | DownloadResolution::FourK => None,
+                DownloadResolution::TwoK => Some((2560, 1440)),
+                DownloadResolution::OneK => Some((1920, 1080)),
+            }
+        } else { variant };
         if let Some(size) = variant {
             save_variant(&temp, &final_path, size, &control)?;
         } else {
@@ -934,7 +982,7 @@ mod tests {
     fn aria2_partial_and_existing_original_survive_repeated_selection() {
         let temp = tempfile::tempdir().unwrap();
         let entry = crate::archive::bundled_entries().pop().unwrap();
-        let original = temp.path().join(entry.file_name());
+        let original = temp.path().join(entry.download_file_name());
         std::fs::write(&original, b"previous download").unwrap();
         std::fs::write(original.with_extension("jpg.aria2"), b"resume").unwrap();
         let (path, ready) = destination(temp.path(), &entry, DownloadResolution::OneK).unwrap();
@@ -960,9 +1008,9 @@ mod tests {
     fn download_reuse_requires_a_regular_file_at_the_destination() {
         let temp = tempfile::tempdir().unwrap();
         let entry = crate::archive::bundled_entries().pop().unwrap();
-        let target = temp.path().join(entry.file_name()).with_extension("uhd.jpg");
+        let target = temp.path().join(entry.download_file_name()).with_extension("uhd.jpg");
         std::fs::create_dir(&target).unwrap();
-        assert!(destination(temp.path(), &entry, DownloadResolution::Original).is_err());
+        assert!(destination(temp.path(), &entry, DownloadResolution::Original).is_ok());
         std::fs::remove_dir(&target).unwrap();
         let image = temp.path().join("existing.jpg");
         image::RgbImage::new(32, 18).save(&image).unwrap();
@@ -975,7 +1023,7 @@ mod tests {
             return;
         }
         link.unwrap();
-        assert!(destination(temp.path(), &entry, DownloadResolution::Original).is_err());
+        assert!(destination(temp.path(), &entry, DownloadResolution::Original).is_ok());
         assert!(target.is_symlink() && image.is_file());
     }
 }
