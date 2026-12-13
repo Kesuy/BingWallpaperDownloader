@@ -1,7 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[path = "../../../src/elevate.rs"]
-mod elevate;
 mod legacy_profile;
 
 use nsh_platform_windows::{AppOptions, AppSource, Bundle, run_app, set_ui_sets};
@@ -51,9 +49,8 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    if std::env::var_os("BING_WALLPAPER_CONFIRM_WINDOW").is_none() && !elevate::ensure_elevated() {
-        return ExitCode::SUCCESS;
-    }
+    // Wallpaper downloads and current-user desktop integration do not require
+    // administrator privileges. Never relaunch the GUI with the runas verb.
     let fps = std::env::args().any(|arg| arg == "--fps");
     if fps && log::set_logger(&FrameLog).is_ok() {
         log::set_max_level(log::LevelFilter::Info);

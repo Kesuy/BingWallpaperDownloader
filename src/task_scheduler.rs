@@ -10,7 +10,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::TaskScheduler::{
     IExecAction, ILogonTrigger, ITaskFolder, ITaskService, ITriggerCollection, TASK_ACTION_EXEC,
     TASK_CREATE_OR_UPDATE, TASK_INSTANCES_IGNORE_NEW, TASK_LOGON_INTERACTIVE_TOKEN,
-    TASK_RUNLEVEL_HIGHEST, TASK_RUNLEVEL_TYPE, TASK_TRIGGER_LOGON, TASK_TRIGGER_TIME,
+    TASK_RUNLEVEL_LUA, TASK_RUNLEVEL_TYPE, TASK_TRIGGER_LOGON, TASK_TRIGGER_TIME,
     TaskScheduler,
 };
 use windows::core::{BSTR, Interface, VARIANT};
@@ -112,7 +112,7 @@ pub fn register(interval_minutes: u16) -> Result<()> {
             name: TASK_NAME,
             description: "Change Bing wallpaper at logon and at the configured interval",
             argument: "--scheduled-wallpaper",
-            run_level: TASK_RUNLEVEL_HIGHEST,
+            run_level: TASK_RUNLEVEL_LUA,
             time_limit: Some("PT15M"),
         },
         |triggers, account| periodic_triggers(triggers, account, interval_minutes),
