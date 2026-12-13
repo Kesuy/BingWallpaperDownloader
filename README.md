@@ -11,14 +11,14 @@ Explore Bing daily wallpapers and Windows Spotlight on Windows and Linux. Search
 
 ## Download
 
-[![Free download for Windows x64](docs/badges/download-windows-en.svg)](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml)
+[![Free download for Windows x64](docs/badges/download-windows-en.svg)](https://github.com/Kesuy/BingWallpaperDownloader/releases)
 
 | System | Getting started |
 | --- | --- |
-| Windows x64 | Open the portable executable after extracting the build artifact. Target: Windows 10 1809 or later. |
+| Windows x64 | Download the standalone portable EXE and run it directly. Older releases distributed as ZIP require extraction. Target: Windows 10 1809 or later. |
 | Linux x86_64 | Linux source is included; a validated AppImage for this project is not yet published. |
 
-The Rust + NSH edition is currently being validated. Get the latest successful Windows build from [GitHub Actions](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml). Earlier Python release packages are not the current native edition.
+Download the native Windows edition from [GitHub Releases](https://github.com/Kesuy/BingWallpaperDownloader/releases). Future releases provide a standalone EXE and SHA-256 checksum; older native releases may still be ZIP packages. Earlier Python release packages are not the current native edition.
 
 ## The home gallery
 

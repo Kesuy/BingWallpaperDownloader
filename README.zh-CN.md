@@ -11,14 +11,14 @@
 
 ## 下载
 
-[![免费下载 Windows x64 便携版](docs/badges/download-windows-zh.svg)](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml)
+[![免费下载 Windows x64 便携版](docs/badges/download-windows-zh.svg)](https://github.com/Kesuy/BingWallpaperDownloader/releases)
 
 | 系统 | 如何运行 |
 | --- | --- |
-| Windows x64 | 从构建产物中解压单文件 EXE 后直接打开。目标系统为 Windows 10 1809 及以上。 |
+| Windows x64 | 下载单文件 EXE 后直接运行；旧版 ZIP 仍需解压。目标系统为 Windows 10 1809 及以上。 |
 | Linux x86_64 | 保留 Linux 源码，目前尚未发布经过验证的 AppImage 安装包。 |
 
-Rust + NSH 原生版正在构建验证，成功后可在 [GitHub Actions](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml) 获取 Windows 构建产物。此前的 Python 发行附件不属于当前原生版。
+在 [GitHub Releases](https://github.com/Kesuy/BingWallpaperDownloader/releases) 下载 Rust + NSH 原生版。后续版本直接发布单文件 EXE，并附 SHA-256 校验文件；已有原生版 ZIP 保持不变。此前的 Python 发行附件不属于当前原生版。
 
 ## 首页图库
 
