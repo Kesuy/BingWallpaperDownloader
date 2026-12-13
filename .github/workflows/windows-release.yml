@@ -12,6 +12,10 @@ on:
       - tests/**
       - .github/workflows/windows-release.yml
 
+concurrency:
+  group: windows-release-main
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -55,7 +59,8 @@ jobs:
               name = d.metadata["Name"]
               out = root / name
               out.mkdir(exist_ok=True)
-              (out / "metadata.txt").write_text(str(d.metadata), encoding="utf-8")
+              metadata = d.read_text("METADATA") or d.read_text("PKG-INFO") or name
+              (out / "metadata.txt").write_text(metadata, encoding="utf-8")
               for f in d.files or []:
                   if any(x in f.name.lower() for x in ("license", "copying", "notice", "copyright")):
                       src = d.locate_file(f)
