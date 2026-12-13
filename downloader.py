@@ -74,13 +74,14 @@ def save_image(folder, filename, raw, day, exif, log):
         if os.path.exists(tmp):
             os.unlink(tmp)
 
-def fetch_one(s, day, folder, control, exif, log):
-    title = ""
+def fetch_one(s, day, folder, control, exif, log, selected_title=None):
+    title = clean_title(selected_title) if selected_title else ""
     try:
         with s.get(f"{BASE}/detail/{day:%Y%m%d}", timeout=(8, 20)) as r:
             r.raise_for_status()
             node = BeautifulSoup(r.text, "html.parser").title
-            title = clean_title(node.get_text(strip=True)) if node else ""
+            if node and not selected_title:
+                title = clean_title(node.get_text(strip=True)) or title
     except requests.RequestException as exc:
         log(f"[WARN] 标题获取失败 {day}: {exc}")
     for attempt in range(3):
@@ -116,7 +117,7 @@ def fetch_one(s, day, folder, control, exif, log):
                 raise Cancelled()
     return "failed"
 
-def download(start, end, folder, control, exif, log, progress):
+def download(start, end, folder, control, exif, log, progress, selected_title=None):
     if not FIRST_DATE <= start <= end <= date.today():
         raise ValueError("日期范围无效")
     Path(folder).mkdir(parents=True, exist_ok=True)
@@ -132,7 +133,7 @@ def download(start, end, folder, control, exif, log, progress):
                 status = "skipped"
                 log(f"[SKIP] 已存在 {day}")
             else:
-                status = fetch_one(s, day, folder, control, exif, log)
+                status = fetch_one(s, day, folder, control, exif, log, selected_title if total == 1 else None)
                 if control.cancelled.wait(.2):
                     raise Cancelled()
             counts[status] += 1

@@ -230,6 +230,7 @@ class ArchivePage(QWidget):
         self.pending = False
         if not self.page_rows:
             return
+        self.reload.setEnabled(False)
         self.task = ArchiveTask(self.source,list(self.page_rows),self)
         self.task.thumbnail.connect(self.put_thumbnail)
         self.task.finished.connect(self.done)

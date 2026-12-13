@@ -73,7 +73,7 @@ def merge_rows(groups):
                     continue
                 old = result.get(ident)
                 if old is None:
-                    result[ident] = dict(row, urls=[row["url"]])
+                    result[ident] = dict(row, urls=[row["url"]] + [u for u in row.get("urls",[]) if isinstance(u,str) and u != row["url"] and trusted(u,"image")])
                 else:
                     if row["url"] not in old["urls"]:
                         old["urls"].append(row["url"])

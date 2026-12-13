@@ -24,7 +24,7 @@ class Worker(QThread):
     def run(self):
         try:
             if self.source == 0:
-                c = download(*self.args, self.control, self.exif, self.log.emit, self.progress.emit)
+                c = download(*self.args, self.control, self.exif, self.log.emit, self.progress.emit, self.selected.get('display') if self.selected else None)
             else:
                 c = download_spotlight(*self.args, self.control, self.log.emit, self.progress.emit, [self.selected] if self.selected else None)
             self.result.emit(f"完成：成功 {c['ok']}，跳过 {c['skipped']}，失败 {c['failed']}")
@@ -141,9 +141,9 @@ class Window(FluentWindow):
         self.spotlight_archive = ArchivePage(1,self)
         self.bing_archive.download.connect(self.archive_download)
         self.spotlight_archive.download.connect(self.archive_download)
+        self.addSubInterface(self.download_page, FluentIcon.DOWNLOAD, "下载中心")
         self.addSubInterface(self.bing_archive, FluentIcon.PHOTO, "必应归档")
         self.addSubInterface(self.spotlight_archive, FluentIcon.PHOTO, "聚焦归档")
-        self.addSubInterface(self.download_page, FluentIcon.DOWNLOAD, "下载中心")
         self.addSubInterface(self.gallery, FluentIcon.FOLDER, "本地壁纸")
         self.addSubInterface(self.config, FluentIcon.SETTING, "设置")
         self.apply_theme(mode)
