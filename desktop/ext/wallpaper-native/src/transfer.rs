@@ -213,14 +213,30 @@ fn destination(
                 DownloadResolution::OneK => dimensions == (1920, 1080),
                 DownloadResolution::Original => dimensions.0 > 2900,
             };
-            if known_resolution || matches {
+            if matches || (known_resolution && !matches!(resolution, DownloadResolution::Original | DownloadResolution::FourK)) {
                 return Ok((path.clone(), true));
             }
         }
     }
-    available
-        .map(|path| (path, false))
-        .context("现有文件与下载目标冲突，已保留原文件")
+    if let Some(path) = available { return Ok((path,false)); }
+    // Earlier releases could label a 1080p file as UHD. Preserve it and
+    // allocate a new name for the correctly requested original.
+    if matches!(resolution, DownloadResolution::Original | DownloadResolution::FourK) {
+        for n in 2..=10000 {
+            let candidate = original.with_extension(format!("{suffix}.{n}.jpg"));
+            if candidate.try_exists()? {
+                if std::fs::symlink_metadata(&candidate)?.file_type().is_file()
+                    && validate_image(&candidate).is_ok_and(|(w,h)| match resolution {
+                        DownloadResolution::Original => w > 2900,
+                        DownloadResolution::FourK => (w,h) == (3840,2160),
+                        _ => false
+                    }) { return Ok((candidate,true)); }
+            } else if !candidate.with_extension("jpg.aria2").try_exists()? {
+                return Ok((candidate,false));
+            }
+        }
+    }
+    anyhow::bail!("现有文件与下载目标冲突，已保留原文件")
 }
 
 // A photo ID lock prevents duplicate downloads of one image. A separate date
@@ -389,8 +405,23 @@ pub async fn controlled_download(
             let parsed = url::Url::parse(&url)?;
             ensure!(bing_asset(&parsed) || ee123_asset(&parsed), "无效的壁纸原图地址");
             let origin = tokio::select! {
-                result = probe(image_client()?, &url, None) => result?,
+                result = probe(image_client()?, &url, None) => result,
                 _ = receiver.changed() => { queue::check(*receiver.borrow())?; anyhow::bail!("任务已结束"); }
+            };
+            let (origin, temporary) = match origin {
+                Ok(origin) => (origin,temporary),
+                Err(error) if bing_source == BingDownloadSource::Official && resolution == DownloadResolution::Original && url != photo.url => {
+                    // A genuine historic UHD asset may no longer exist. Only
+                    // original mode may fall back to the recorded official URL.
+                    log::warn!("UHD unavailable for {}: {error:#}",photo.date);
+                    ensure!(bing_asset(&url::Url::parse(&photo.url)?), "无效的壁纸原图地址");
+                    let origin = tokio::select! {
+                        result = probe(image_client()?, &photo.url, None) => result?,
+                        _ = receiver.changed() => { queue::check(*receiver.borrow())?; anyhow::bail!("任务已结束"); }
+                    };
+                    (origin,format!("{}-Original-Official-archive.part",photo.date))
+                }
+                Err(error) => return Err(error),
             };
             let partial = fetch_controlled(&origin, &staging, &temporary, &mut receiver).await?;
             (tempfile::TempPath::try_from_path(partial)?, origin.length, None)
@@ -414,6 +445,9 @@ pub async fn controlled_download(
             if existing { return Ok((path,true)); }
             temp.persist_noclobber(&path).context("无法保存下载的聚焦壁纸")?;
             return Ok((path,false));
+        }
+        if matches!(entry, ImageSource::Bing(_)) && resolution == DownloadResolution::FourK {
+            ensure!(dimensions == (3840,2160), "所选来源未返回 3840×2160 图片，实际尺寸 {}×{}", dimensions.0, dimensions.1);
         }
         let variant = if matches!(entry, ImageSource::Bing(_)) && bing_source == BingDownloadSource::Ee123 {
             ensure!(dimensions.0 > 2900, "第三方来源未返回 UHD 壁纸");
@@ -1080,6 +1114,21 @@ mod tests {
             destination(temp.path(), &entry, DownloadResolution::OneK).unwrap(),
             (original.with_extension("1k.jpg"), true)
         );
+    }
+
+    #[test]
+    fn previous_1080p_uhd_file_does_not_block_new_uhd_download() {
+        let temp = tempfile::tempdir().unwrap();
+        let entry = crate::archive::bundled_entries().pop().unwrap();
+        let original = temp.path().join(entry.download_file_name());
+        let low = original.with_extension("uhd.jpg");
+        image::RgbImage::new(1920,1080).save(&original).unwrap();
+        image::RgbImage::new(1920,1080).save(&low).unwrap();
+        let (path,reused) = destination(temp.path(),&entry,DownloadResolution::Original).unwrap();
+        assert!(!reused);
+        assert_ne!(path,original);
+        assert_ne!(path,low);
+        assert!(original.is_file() && low.is_file());
     }
 
     #[test]

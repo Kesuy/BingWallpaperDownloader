@@ -102,7 +102,17 @@ impl WallpaperEntry {
             DownloadResolution::Original => {
                 self.original_uhd_url().unwrap_or_else(|| self.url.clone())
             }
-            DownloadResolution::FourK => self.url.clone(),
+            DownloadResolution::FourK => {
+                // Historic archives often label a 1080p asset as url_4k.
+                // Keep the existing URL only when its image ID is already UHD.
+                if self.bing_image_id().is_some_and(|(_, id)| id.ends_with("_UHD.jpg")) {
+                    self.url.clone()
+                } else {
+                    self.original_uhd_url()
+                        .map(|url| format!("{url}&rf=LaDigue_UHD.jpg&pid=hp&w=3840&h=2160&rs=1&c=4"))
+                        .unwrap_or_else(|| self.url.clone())
+                }
+            },
             DownloadResolution::TwoK => self
                 .query_resized_url(2560, 1440)
                 .or_else(|| self.resize_url("2560x1440"))
@@ -114,10 +124,21 @@ impl WallpaperEntry {
         }
     }
 
+    /// Extract the actual image id, never the unrelated rf=LaDigue_UHD.jpg.
+    fn bing_image_id(&self) -> Option<(&str, &str)> {
+        let (base, query) = self.url.split_once('?')?;
+        let id = query.split('&').find_map(|field| field.strip_prefix("id="))?;
+        id.starts_with("OHR.").then_some((base, id))
+    }
+
     fn original_uhd_url(&self) -> Option<String> {
-        let marker = "_UHD.jpg";
-        let end = self.url.find(marker)? + marker.len();
-        Some(self.url[..end].to_string())
+        let (base, id) = self.bing_image_id()?;
+        let (stem, size) = id.strip_suffix(".jpg")?.rsplit_once('_')?;
+        let dimensions = size.split_once('x').is_some_and(|(w,h)| {
+            !w.is_empty() && !h.is_empty() &&
+                w.bytes().all(|b| b.is_ascii_digit()) && h.bytes().all(|b| b.is_ascii_digit())
+        });
+        (size == "UHD" || dimensions).then(|| format!("{base}?id={stem}_UHD.jpg"))
     }
 
     fn query_resized_url(&self, width: u32, height: u32) -> Option<String> {
@@ -141,9 +162,8 @@ impl WallpaperEntry {
 
     fn resize_url(&self, size: &str) -> Option<String> {
         let (width, height) = size.split_once('x')?;
-        let marker = "_UHD.jpg";
-        let index = self.url.find(marker)?;
-        let prefix = &self.url[..index];
+        let original = self.original_uhd_url()?;
+        let prefix = original.strip_suffix("_UHD.jpg")?;
         Some(format!(
             "{prefix}_{size}.jpg&rf=LaDigue_{size}.jpg&pid=hp&w={width}&h={height}"
         ))
@@ -558,6 +578,23 @@ mod tests {
             entry.download_url(DownloadResolution::Original),
             "https://cn.bing.com/th?id=OHR.LavenderRows_ZH-CN0676810895_UHD.jpg"
         );
+    }
+
+    #[test]
+    fn historical_bing_id_requests_the_actual_uhd_asset() {
+        let entry = WallpaperEntry {
+            date: NaiveDate::from_ymd_opt(2019, 5, 27).unwrap(),
+            headline: None,
+            title: "Pitting Gales Point".to_string(),
+            url: "https://cn.bing.com/th?id=OHR.PittingGalesPoint_ZH-CN4893591142_1920x1080.jpg&rf=LaDigue_UHD.jpg&pid=hp&w=3840&h=2160&rs=1&c=4".to_string(),
+            copyright_link: None,
+        };
+        assert_eq!(entry.download_url(DownloadResolution::Original),
+            "https://cn.bing.com/th?id=OHR.PittingGalesPoint_ZH-CN4893591142_UHD.jpg");
+        assert_eq!(entry.download_url(DownloadResolution::FourK),
+            "https://cn.bing.com/th?id=OHR.PittingGalesPoint_ZH-CN4893591142_UHD.jpg&rf=LaDigue_UHD.jpg&pid=hp&w=3840&h=2160&rs=1&c=4");
+        assert!(entry.thumbnail_url().contains("4893591142_320x180.jpg"));
+        assert!(entry.preview_url().contains("4893591142_1920x1080.jpg"));
     }
 
     #[test]
