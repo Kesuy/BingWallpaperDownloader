@@ -14,6 +14,7 @@ export interface Preferences {
   download_resolution: string;
   bing_download_source?: "official" | "ee123";
   skip_low_resolution?: boolean;
+  minimum_download_resolution?: "one_k" | "two_k" | "four_k";
   wallpaper_target: { type: string; monitor_id?: string };
   startup_enabled: boolean;
   background_resident_enabled: boolean;
@@ -74,9 +75,10 @@ const keys =
 keys.push("Speed", "Remaining");
 export const monthNames = "January February March April May June July August September October November December".split(" ");
 const extras: Record<string, string[]> = {
-  "Skip lower-resolution wallpapers": ["跳过低于所选分辨率的壁纸", "指定解像度未満の壁紙をスキップ", "선택한 해상도 미만 배경 화면 건너뛰기", "Пропускать обои меньшего разрешения", "Ignorer les fonds de résolution inférieure"],
+  "Skip lower-resolution wallpapers": ["跳过低分辨率壁纸", "指定解像度未満の壁紙をスキップ", "선택한 해상도 미만 배경 화면 건너뛰기", "Пропускать обои меньшего разрешения", "Ignorer les fonds de résolution inférieure"],
   "Resolution insufficient": ["分辨率不足，已跳过", "解像度不足のためスキップ", "해상도 부족으로 건너뜀", "Пропущено: недостаточное разрешение", "Ignoré : résolution insuffisante"],
-  "UHD requires at least 3840 × 2160": ["UHD 至少需要 3840 × 2160；不放大低分辨率图片。", "UHD は 3840 × 2160 以上。拡大しません。", "UHD는 3840 × 2160 이상이며 확대하지 않습니다.", "UHD: не менее 3840 × 2160, без увеличения.", "UHD : au moins 3840 × 2160, sans agrandissement."],
+  "Minimum resolution": ["最低下载分辨率", "最低解像度", "최소 해상도", "Минимальное разрешение", "Résolution minimale"],
+  "Keep the best available original; never upscale": ["原图模式保留当前来源可获取的高清原图，不放大低清图片。", "原画質を保持し、拡大しません。", "원본을 유지하고 확대하지 않습니다.", "Сохранять оригинал без увеличения.", "Conserver l’original sans agrandissement."],
   "Bing download source": ["必应下载来源", "Bing ダウンロード元", "Bing 다운로드 소스", "Источник загрузки Bing", "Source de téléchargement Bing"],
   "Official Bing CDN": ["必应官方 CDN", "Bing 公式 CDN", "Bing 공식 CDN", "Официальный CDN Bing", "CDN officiel Bing"],
   "Search wallpapers": ["搜索壁纸", "壁紙を検索", "배경 화면 검색", "Поиск обоев", "Rechercher un fond d’écran"],

@@ -169,6 +169,10 @@ fn default_background_resident_enabled() -> bool {
     true
 }
 
+fn default_minimum_resolution() -> DownloadResolution {
+    DownloadResolution::FourK
+}
+
 /// 持久化的应用设置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -205,6 +209,9 @@ pub struct AppSettings {
     /// Skip images below the requested resolution instead of saving a lower-quality fallback.
     #[serde(default)]
     pub skip_low_resolution: bool,
+    /// Independent minimum accepted output resolution (1K, 2K or 4K).
+    #[serde(default = "default_minimum_resolution")]
+    pub minimum_download_resolution: DownloadResolution,
     /// 是否创建系统托盘图标并保持后台能力；默认关闭。
     #[serde(default = "default_background_resident_enabled")]
     pub background_resident_enabled: bool,
@@ -277,6 +284,7 @@ impl Default for AppSettings {
             download_resolution: DownloadResolution::default(),
             bing_download_source: BingDownloadSource::default(),
             skip_low_resolution: false,
+            minimum_download_resolution: default_minimum_resolution(),
             background_resident_enabled: true,
             startup_enabled: false,
             auto_wallpaper_enabled: false,
@@ -355,6 +363,19 @@ mod tests {
             let value = serde_json::json!({ "download_resolution": resolution });
             assert_eq!(serde_json::from_value::<AppSettings>(value).unwrap().download_resolution, resolution);
         }
+    }
+
+    #[test]
+    fn minimum_resolution_is_independent_and_defaults_to_four_k() {
+        let settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "download_resolution":"original","skip_low_resolution":true,"minimum_download_resolution":"two_k"
+        })).unwrap();
+        assert_eq!(settings.download_resolution,DownloadResolution::Original);
+        assert_eq!(settings.minimum_download_resolution,DownloadResolution::TwoK);
+        assert!(settings.skip_low_resolution);
+        let old: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.minimum_download_resolution,DownloadResolution::FourK);
+        assert!(!old.skip_low_resolution);
     }
 
     #[test]

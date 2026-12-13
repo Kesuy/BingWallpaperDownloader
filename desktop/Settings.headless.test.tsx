@@ -9,6 +9,7 @@ function fixture() {
     last_daily_wallpaper_completion: "", last_auto_wallpaper_date: "", periodic_daily_first_latest: true,
     periodic_interval_minutes: 60, periodic_wallpaper_source: "random_all", download_resolution: "original",
     download_dir: null as string | null, smooth_wheel: true,
+    skip_low_resolution: false, minimum_download_resolution: "four_k",
   };
   const get = () => JSON.stringify(state);
   const writes: Record<string, unknown>[] = [];
@@ -181,6 +182,14 @@ test("applies appearance, monitor, source and interval controls to the intended 
     await pick("resolution", label);
     expect(f.state.download_resolution).toBe(value);
   }
+  await app.press("skip-low-resolution");
+  await app.waitFor("minimum-resolution");
+  await pick("minimum-resolution", "2K · 2560×1440");
+  expect(f.state.minimum_download_resolution).toBe("two_k");
+  expect(f.state.download_resolution).toBe("original");
+  await app.press("skip-low-resolution");
+  await app.waitFor("minimum-resolution", {state:"gone"});
+  expect(f.state.minimum_download_resolution).toBe("two_k");
   await app.press("label:Refresh");
   await pick("monitor-target", "Display 1 · 1920×1080");
   expect(f.state.wallpaper_target).toEqual({ type: "monitor", monitor_id: "screen-1" });

@@ -237,7 +237,14 @@ export function Settings() {
               label={t("Skip lower-resolution wallpapers")}
               value={s().skip_low_resolution ?? false}
               change={(skip_low_resolution) => save({ skip_low_resolution })} />
-            <Text class="text-xs text-muted-foreground">{t("UHD requires at least 3840 × 2160")}</Text>
+            <If when={s().skip_low_resolution}>
+              <ChoiceField id="minimum-resolution"
+                label={t("Minimum resolution")}
+                value={s().minimum_download_resolution ?? "four_k"}
+                items={choices([["one_k", "1K · 1920×1080"], ["two_k", "2K · 2560×1440"], ["four_k", "4K · 3840×2160"]])}
+                choose={(v) => save({ minimum_download_resolution: v as Preferences["minimum_download_resolution"] })} />
+            </If>
+            <Text class="text-xs text-muted-foreground">{t("Keep the best available original; never upscale")}</Text>
           </SettingsGroup>
           <SettingsGroup id="group-desktop" icon="monitor" label={t("Desktop and startup")}>
             <View class="min-h-8 flex-row items-center gap-2">
