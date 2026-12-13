@@ -2,6 +2,10 @@ name: Native Windows build
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/releases/native-*.md'
+      - '.github/workflows/sync-release-notes.yml'
+      - 'AGENTS.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -80,13 +84,11 @@ jobs:
           cp "${exes[0]}" "$asset"
           sha256sum "$asset" > SHA256SUMS.txt
           notes_file="docs/releases/native-${version}.md"
-          if [[ -f "$notes_file" ]]; then
-            cp "$notes_file" RELEASE-NOTES.md
-          else
-            printf '# Native v%s\n\nSee repository commit history for changes.\n' "$version" > RELEASE-NOTES.md
+          if [[ ! -f "$notes_file" ]] || ! grep -Fxq '## 简体中文' "$notes_file" || ! grep -Fxq '## English' "$notes_file"; then
+            echo "::error::Missing bilingual release notes: $notes_file (required headings: 简体中文 and English)"
+            exit 1
           fi
-          printf '\n\n---\nWindows x64: download the standalone EXE and run it directly (no extraction required). Verify with SHA256SUMS.txt. GPL-3.0 source: https://github.com/%s/tree/%s. See LICENSE and NOTICE.md.\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> RELEASE-NOTES.md
           gh release create "$tag" "$asset" SHA256SUMS.txt LICENSE NOTICE.md \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "BingWallpaperDownloader Native v$version" --latest \
-            --notes-file RELEASE-NOTES.md
+            --notes-file "$notes_file"
