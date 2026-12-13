@@ -2,43 +2,77 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-A desktop wallpaper browser and downloader for Bing daily wallpapers and Windows Spotlight, maintained by Kesuy.
+Explore Bing daily wallpapers and Windows Spotlight on Windows and Linux. Search by title, place or date, save favorites, batch download 4K photos or change your desktop wallpaper each day.
 
-[![Stars](https://img.shields.io/github/stars/Kesuy/BingWallpaperDownloader)](https://github.com/Kesuy/BingWallpaperDownloader/stargazers)
-[![Build](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml/badge.svg)](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![GitHub Stars](https://img.shields.io/github/stars/Kesuy/BingWallpaperDownloader?style=flat&label=GitHub%20Stars&color=916819)](https://github.com/Kesuy/BingWallpaperDownloader/stargazers)
+[![Total GitHub release asset downloads](https://img.shields.io/github/downloads/Kesuy/BingWallpaperDownloader/total?style=flat&label=GitHub%20downloads&color=286B78)](https://github.com/Kesuy/BingWallpaperDownloader/releases)
+[![Windows build](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml/badge.svg)](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml)
+[![Rust + NSH](docs/badges/project.svg)](https://github.com/Kesuy/BingWallpaperDownloader/tree/main/desktop)
 
-## Features
+## Download
 
-- Independent Bing and Spotlight galleries with date navigation, search, previews and favorites.
-- Batch downloads by month, date range or all available history.
-- Two selectable Bing download providers: official Bing CDN and `bing.ee123.net`, configurable in Settings → Storage.
-- Original UHD, 4K, 2K and 1K options; actual quality depends on the source image.
-- Pause, resume and retry, local gallery and automatic wallpaper scheduling.
-- Light/dark themes and multiple interface languages.
+[![Free download for Windows x64](docs/badges/download-windows-en.svg)](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml)
+
+| System | Getting started |
+| --- | --- |
+| Windows x64 | Open the portable executable after extracting the build artifact. Target: Windows 10 1809 or later. |
+| Linux x86_64 | Linux source is included; a validated AppImage for this project is not yet published. |
+
+The Rust + NSH edition is currently being validated. Get the latest successful Windows build from [GitHub Actions](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml). Earlier Python release packages are not the current native edition.
+
+## The home gallery
+
+**Light mode.** The latest Bing photo takes the center of the home page. Use the arrows to explore the past two weeks or pick a month in the sidebar. The screenshots below illustrate the inherited desktop gallery layout; they are reference images, not screenshots from the current build.
+
+[![Light home gallery in English, with the December 2 cover above the photo grid](docs/screenshots/0.3.1/home-en-light.webp)](docs/screenshots/0.3.1/home-en-light.webp)
+
+## Browse and download
+
+- Search both collections with the magnifier in the title bar. Spotlight includes built-in thumbnails and shows loading progress for full-resolution previews. In China, recent Spotlight photos use Microsoft’s Office CDN first.
+- Start with the latest photo or jump to any month in the sidebar. The archive opens offline and refreshes every 30 minutes when connected. Use the arrow keys to browse 1080p previews and Escape to return.
+- Choose a month, all history, favorites or a date range in the download center, then select **Start download**. Original UHD is the default. You can also choose 4K, 2K or 1K. Pause, retry or clear tasks. Matching photos already on disk are reused.
+- In Settings → Storage, switch the Bing download provider between the official Bing CDN and `bing.ee123.net`. Spotlight continues to use its own original sources.
+- Open your download folder in the local gallery to preview photos, set wallpaper or select multiple files for deletion. The confirmation shows how many files you selected.
+
+**Dark mode.** The sidebar, title bar and gallery share a dark background. Dates and photo captions stay visible as you browse.
+
+[![Dark home gallery in English, showing the same cover and dated thumbnails](docs/screenshots/0.3.1/home-en-dark.webp)](docs/screenshots/0.3.1/home-en-dark.webp)
 
 ## File naming
+
+Bing downloads use the date and original image description. Spotlight downloads add the `spotlight-` prefix and retain the original image title.
 
 ```text
 2026-12-13 - 夕阳下的冰岛马.jpg
 spotlight-2026-12-13 - 警戒的美洲驼.jpg
 spotlight-2026-12-13 - Shy sprinter.jpg
+spotlight-2026-12-13 - Moor to love.jpg
 ```
 
-Spotlight originals without titles use the source filename. Same-name conflicts are numbered, and resized variants retain a size suffix.
+When a Spotlight title is missing, the source filename is used. Same-name conflicts are numbered, and resized variants retain their resolution suffix.
 
-## Download and build
+## Automatic wallpaper and preferences
 
-Windows x64 builds of this edition are available as workflow artifacts after the [Native Windows build](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml) succeeds. The native edition is still being validated; earlier Python releases are not the current native application.
+Set a daily time or change wallpaper every 1–1439 minutes after login. The repeating schedule can use the latest image on its first successful run each day and then choose from history or favorites. Windows and Plasma support individual monitors. GNOME sets the whole desktop. Other Linux desktops use the wallpaper portal when available.
 
-Build with Rust and the pinned NSH 0.9.0 CLI:
+Appearance and language follow the system by default. Choose light or dark mode, adjust the font size, and change the download folder, login startup or tray behavior in Settings. The interface supports Chinese, English, Japanese, Korean, Russian and French.
+
+The palette and language buttons in the title bar work while the gallery stays open. This recording switches from light to dark and from Chinese to English, then back.
+
+![The running app switching theme and interface language from the title bar](docs/screenshots/0.3.1/theme-language.webp)
+
+## Development and build
+
+The desktop application uses Rust + NSH and the built-in gosh-dl download engine. Install Rust and the pinned NSH 0.9.0 CLI, then run from the repository root:
 
 ```powershell
 ./scripts/build-nsh-windows.ps1
 ```
 
-Linux source is included, but this edition does not currently publish a validated Linux package.
+The native edition uses its own [Windows build workflow](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml). Automatic software updates are disabled until an independently signed update channel is configured.
 
 ## License and credits
 
-This is a modified GPL-3.0 project, modified by Kesuy in December 2026. See [LICENSE](LICENSE) and [NOTICE](NOTICE.md) for copyright, upstream attribution and source details. Wallpaper images remain the property of their respective rights holders. Distributed without warranty.
+The bundled archive incorporates verified corrections and supports offline browsing. Photographs belong to their photographers and respective rights holders. [Corrections](assets/data/zxyongyo-bing-wallpaper-corrections.json)
+
+Maintained and modified by Kesuy · [GPL-3.0](LICENSE) · [Copyright, source and modification notices](NOTICE.md) · Distributed without warranty.
