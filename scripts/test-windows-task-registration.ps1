@@ -66,6 +66,9 @@ function Invoke-Registrar($program, $settings) {
 function Check-Actions($program) {
     foreach ($item in @(@{ Name=$daily; Arg='--daily-wallpaper' },@{ Name=$periodic; Arg='--scheduled-wallpaper' })) {
         $task = Get-ScheduledTask -TaskName $item.Name
+        if ($task.Principal.RunLevel -ne 'Limited') {
+            throw "Task $($item.Name) unexpectedly requests elevated privileges"
+        }
         if ($task.Actions.Execute -ne $program -or $task.Actions.Arguments -ne $item.Arg) {
             throw "Unexpected action for $($item.Name)"
         }

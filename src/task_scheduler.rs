@@ -296,15 +296,21 @@ pub(super) fn unregister_task(name: &str) -> Result<()> {
 }
 
 /// 查询当前用户的周期壁纸任务是否存在且启用。
+/// Distinguish an absent task from a task that cannot be inspected, so
+/// migration never silently treats access denied as a disabled task.
+pub fn enabled_state() -> Result<bool> {
+    let client = TaskSchedulerClient::connect()?;
+    let task = match unsafe { client.root.GetTask(&BSTR::from(TASK_NAME)) } {
+        Ok(task) => task,
+        Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => return Ok(false),
+        Err(error) => return Err(error).context("读取 Windows 周期壁纸任务失败"),
+    };
+    let enabled = unsafe { task.Enabled() }.context("读取周期壁纸任务状态失败")?;
+    Ok(bool::from(enabled))
+}
+
 pub fn is_enabled() -> bool {
-    TaskSchedulerClient::connect()
-        .and_then(|client| {
-            let task = unsafe { client.root.GetTask(&BSTR::from(TASK_NAME)) }
-                .context("读取 Windows 周期壁纸任务失败")?;
-            let enabled = unsafe { task.Enabled() }.context("读取周期壁纸任务状态失败")?;
-            Ok(bool::from(enabled))
-        })
-        .unwrap_or(false)
+    enabled_state().unwrap_or(false)
 }
 
 #[cfg(test)]

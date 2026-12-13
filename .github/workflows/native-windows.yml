@@ -35,6 +35,9 @@ jobs:
         run: ./scripts/build-nsh-windows.ps1
       - name: Native tests
         run: cargo test --locked --manifest-path desktop/ext/wallpaper-native/Cargo.toml
+      - name: Verify daily and periodic task registration with limited run level
+        shell: pwsh
+        run: ./scripts/test-windows-task-registration.ps1
       - name: Offline packaged application test
         shell: pwsh
         run: ./scripts/test-nsh-portable.ps1 -Exe (Get-Item target/nsh-release/*.exe).FullName -Offline

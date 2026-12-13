@@ -27,15 +27,29 @@ pub(crate) fn repair_portable_tasks(force: bool) -> Result<()> {
         .open(root.join("scheduler-config.lock"))?;
     lock.lock_exclusive()?;
     let settings: AppSettings = serde_json::from_str(&preferences::get()?)?;
+    // An older elevated task may deny modification from a normal launch.
+    // Repair the other independent integrations anyway; do not write the
+    // migration marker until every attempted operation has succeeded.
+    let mut failures = Vec::new();
     if settings.auto_wallpaper_enabled {
-        install(true, &settings)?;
+        if let Err(error) = install(true, &settings) {
+            failures.push(format!("每日壁纸任务：{error:#}"));
+        }
     }
-    if settings.periodic_task_enabled && windows::is_enabled() {
-        install(false, &settings)?;
+    if settings.periodic_task_enabled {
+        match windows::enabled_state().and_then(|enabled| {
+            if enabled { install(false, &settings) } else { Ok(()) }
+        }) {
+            Ok(()) => (),
+            Err(error) => failures.push(format!("周期壁纸任务：{error:#}")),
+        }
     }
     if crate::integration::has_startup_entry() {
-        crate::integration::startup_enabled(true)?;
+        if let Err(error) = crate::integration::startup_enabled(true) {
+            failures.push(format!("开机启动：{error:#}"));
+        }
     }
+    ensure!(failures.is_empty(), "部分旧版设置未能迁移：{}。如遇拒绝访问，请使用原来的账户以管理员身份运行新版一次后再恢复普通启动。", failures.join("；"));
     paths::write_atomic(&marker, key.as_bytes())
 }
 
