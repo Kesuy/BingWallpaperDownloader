@@ -1,0 +1,71 @@
+name: Import upstream native edition
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/import-upstream.yml
+      - migration-overlay/**
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: upstream-native-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Clone full upstream history and apply customization
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -a migration-overlay "$RUNNER_TEMP/overlay"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/pandaligx/bing-wallpaper-lib.git
+          git fetch --no-tags upstream main
+          git checkout -b upstream-custom 72a2ab7c845378b3198af230c4ae08bb663dd5b9
+          cp -a "$RUNNER_TEMP/overlay/." .
+          # Preserve upstream workflow definitions without running its mirrors, release jobs or scheduled writes.
+          mkdir -p .github/upstream-workflows
+          git mv .github/workflows/* .github/upstream-workflows/
+          git add -A
+          git commit -m "Customize native wallpaper library filenames and Bing download provider"
+          git push origin HEAD:refs/heads/upstream-custom
+          git push origin ${{ github.sha }}:refs/heads/legacy-pyside6
+  windows:
+    needs: import
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: upstream-custom
+      - name: Install pinned NSH CLI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NSH_ARCHIVE: nsh-x86_64-pc-windows-msvc.zip
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download v0.9.0 --repo longbridge/nsh --pattern "$NSH_ARCHIVE" --pattern "$NSH_ARCHIVE.sha256"
+          sha256sum -c "$NSH_ARCHIVE.sha256"
+          pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath $env:NSH_ARCHIVE -DestinationPath $env:RUNNER_TEMP -Force'
+          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+      - name: Build native portable application
+        shell: pwsh
+        run: ./scripts/build-nsh-windows.ps1
+      - name: Native tests
+        run: cargo test --locked --manifest-path desktop/ext/wallpaper-native/Cargo.toml
+      - name: Offline packaged application test
+        shell: pwsh
+        run: ./scripts/test-nsh-portable.ps1 -Exe (Get-Item target/nsh-release/*.exe).FullName -Offline
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-custom-windows-x64
+          path: target/nsh-release/*.exe
+          if-no-files-found: error
