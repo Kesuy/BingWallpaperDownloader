@@ -79,7 +79,13 @@ jobs:
           archive="BingWallpaperDownloader-native-v${version}-windows-x64.zip"
           (cd portable && zip -q "../$archive" ./*)
           sha256sum "$archive" > SHA256SUMS.txt
+          notes_file="docs/releases/native-${version}.md"
+          if [[ -f "$notes_file" ]]; then
+            cp "$notes_file" RELEASE-NOTES.md
+          else
+            printf '# Native v%s\n\nSee repository commit history for changes.\n' "$version" > RELEASE-NOTES.md
+          fi
           gh release create "$tag" "$archive" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "BingWallpaperDownloader Native v$version" --latest \
-            --notes "Rust + NSH Windows x64 portable edition. Bing and Spotlight galleries, two selectable Bing download providers, custom filenames. Build and native tests passed, including offline packaged application startup. Unsigned executable; extract the ZIP before running. GPL-3.0 source and notices included."
+            --notes-file RELEASE-NOTES.md
