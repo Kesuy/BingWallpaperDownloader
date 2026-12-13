@@ -16,6 +16,9 @@ import {
   jobs,
   saved,
   localFiles,
+  localCollection,
+  localBingFiles,
+  localSpotlightFiles,
   scanLocalFiles,
   installUpdate,
   load,
@@ -124,8 +127,8 @@ function UpdateProgress(props: { bytes?: number }) {
   );
 }
 
-type Route = { key: ReturnType<typeof page>; month: string; collection: ReturnType<typeof collection> };
-const history: Route[] = [{ key: "home", month: "", collection: "bing" }];
+type Route = { key: ReturnType<typeof page>; month: string; collection: ReturnType<typeof collection>; local: ReturnType<typeof localCollection> };
+const history: Route[] = [{ key: "home", month: "", collection: "bing", local: "bing" }];
 const cursor = signal(0),
   latest = signal(0);
 
@@ -169,6 +172,7 @@ function App() {
   const drawer = signal(false),
     sidebarCollapsed = signal(false),
     homeExpanded = signal(true),
+    localExpanded = signal(true),
     expanded = signal<string[]>([]),
     ready = signal(false);
   const index = computed(() => {
@@ -188,16 +192,18 @@ function App() {
   function visit(route: Route) {
     closeSearch();
     collection.set(route.collection);
+    localCollection.set(route.local);
+    if (route.key === "local") localExpanded.set(true);
     month.set(route.month);
     page.set(route.key);
     drawer.set(false);
   }
-  function go(key: Route["key"], ym = month(), kind = collection()) {
-    if (key === page() && kind === collection() && (key !== "month" || ym === month())) {
+  function go(key: Route["key"], ym = month(), kind = collection(), localKind = localCollection()) {
+    if (key === page() && kind === collection() && (key !== "month" || ym === month()) && (key !== "local" || localKind === localCollection())) {
       drawer.set(false);
       return;
     }
-    history.splice(cursor() + 1, history.length, { key, month: ym, collection: kind });
+    history.splice(cursor() + 1, history.length, { key, month: ym, collection: kind, local: localKind });
     cursor.set(history.length - 1);
     latest.set(cursor());
     visit(history[cursor()]);
@@ -390,7 +396,9 @@ function App() {
       downloads: jobs().length,
     })[id];
   const title = () =>
-    page() === "month"
+    page() === "local"
+      ? t("Downloaded wallpapers") + " · " + t(localCollection() === "bing" ? "Bing wallpapers" : "Spotlight wallpapers")
+      : page() === "month"
       ? month()
       : t(
           page() === "home"
@@ -450,20 +458,36 @@ function App() {
                   }</Each>
                 </View>
               </If>
-              <Each of={destinations.slice(1, 4)}>
-                {(entry) => (
-                  <Action
-                    count={expandedRail() ? badgeCount(entry().key) : undefined}
-                    row={expandedRail()}
-                    icon={entry().icon}
-                    id={"nav-" + entry().key}
-                    selected={page() === entry().key}
-                    label={t(entry().label)}
-                    shortLabel={entry().key === "local" ? t("Local photos") : undefined}
-                    press={() => go(entry().key)}
-                  />
-                )}
-              </Each>
+              <Action row={expandedRail()} id="nav-favorites" icon="heart" label={t("Favorites")}
+                count={expandedRail() ? badgeCount("favorites") : undefined}
+                selected={page() === "favorites"} press={() => go("favorites")} />
+              <Action row={expandedRail()} id="nav-local" icon="images" label={t("Downloaded wallpapers")}
+                shortLabel={t("Local photos")}
+                count={expandedRail() ? badgeCount("local") : undefined}
+                disclosure={expandedRail() ? localExpanded() : undefined}
+                selected={page() === "local" && !(expandedRail() && localExpanded())}
+                press={() => {
+                  if (!expandedRail()) {
+                    go("local");
+                    if (narrow()) drawer.set(true); else sidebarCollapsed.set(false);
+                    localExpanded.set(true);
+                  } else if (page() === "local") localExpanded.set(!localExpanded());
+                  else { go("local"); localExpanded.set(true); }
+                }} />
+              <If when={expandedRail() && localExpanded()}>
+                <View class="ml-4 border-l border-sidebar-border pl-1">
+                  <Each of={["bing", "spotlight"] as const}>{(kind) =>
+                    <Action row id={"local-collection-" + kind()} wrapLabel
+                      label={t(kind() === "bing" ? "Bing wallpapers" : "Spotlight wallpapers")}
+                      count={kind() === "bing" ? localBingFiles().length : localSpotlightFiles().length}
+                      selected={page() === "local" && localCollection() === kind()}
+                      press={() => go("local", month(), collection(), kind())} />
+                  }</Each>
+                </View>
+              </If>
+              <Action row={expandedRail()} id="nav-downloads" icon="arrow-down-to-line" label={t("Download center")}
+                count={expandedRail() ? badgeCount("downloads") : undefined}
+                selected={page() === "downloads"} press={() => go("downloads")} />
             </View>
             <If when={expandedRail()}>
               <Text class="border-t border-sidebar-border px-3 pt-2 pb-1 text-xs font-semibold text-muted-foreground">

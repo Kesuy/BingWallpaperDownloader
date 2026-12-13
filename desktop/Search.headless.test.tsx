@@ -114,3 +114,27 @@ test("finds a corrected archive day in the real offline catalog and handles no m
   await app.keyboard.press("escape");
   await app.waitFor("latest-photo");
 });
+
+
+test("separates local Bing and Spotlight galleries and keeps selection inside the current collection", async () => {
+  const spot = "spotlight-2026-12-12 - icebergs.jpg";
+  const legacy = "2026-12-12_spotlight-" + "a".repeat(64) + ".jpg";
+  const app = await open("./App.tsx", {platform:"windows",width:1160,height:780,reducedMotion:true,
+    modules:{"wallpaper-native":{...modules["wallpaper-native"], "Library.localFiles":JSON.stringify({folder:"fixture",names:[file,spot,legacy]})}}});
+  await app.waitFor("local-collection-bing");
+  await app.press("local-collection-bing");
+  await app.waitFor("select-" + file);
+  await app.waitFor("select-" + spot,{state:"gone"});
+  await app.press("select-all-local");
+  expect(app.accessibility("delete-selected")?.name.endsWith("· 1")).toBe(true);
+  await app.press("local-collection-spotlight");
+  await app.waitFor("select-" + spot);
+  await app.waitFor("select-" + legacy);
+  await app.waitFor("select-" + file,{state:"gone"});
+  expect(app.accessibility("delete-selected")?.name.endsWith("· 0")).toBe(true);
+  await app.press("select-all-local");
+  expect(app.accessibility("delete-selected")?.name.endsWith("· 2")).toBe(true);
+  await app.press("local-collection-bing");
+  await app.waitFor("select-" + file);
+  await app.waitFor("select-" + spot,{state:"gone"});
+});

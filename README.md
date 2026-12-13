@@ -32,7 +32,7 @@ The Rust + NSH edition is currently being validated. Get the latest successful W
 - Start with the latest photo or jump to any month in the sidebar. The archive opens offline and refreshes every 30 minutes when connected. Use the arrow keys to browse 1080p previews and Escape to return.
 - Choose a month, all history, favorites or a date range in the download center, then select **Start download**. Original UHD is the default. You can also choose 4K, 2K or 1K. Pause, retry or clear tasks. Matching photos already on disk are reused.
 - In Settings → Storage, switch the Bing download provider between the official Bing CDN and `bing.ee123.net`. Spotlight continues to use its own original sources.
-- Open your download folder in the local gallery to preview photos, set wallpaper or select multiple files for deletion. The confirmation shows how many files you selected.
+- Browse downloaded Bing and Spotlight images separately in the local gallery, with individual counts and no file moves. Open your download folder to preview photos, set wallpaper or select multiple files for deletion. The confirmation shows how many files you selected.
 
 **Dark mode.** The sidebar, title bar and gallery share a dark background. Dates and photo captions stay visible as you browse.
 

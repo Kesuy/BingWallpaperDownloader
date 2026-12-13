@@ -19,6 +19,11 @@ export interface Photo {
 }
 export const photoKey = (photo: Photo) => photo.id ?? photo.date;
 export const collection = signal<"bing" | "spotlight">("bing");
+export const localCollection = signal<"bing" | "spotlight">("bing");
+// Current names: spotlight-YYYY-MM-DD - title; legacy names: YYYY-MM-DD_spotlight-SHA256.
+export function isLocalSpotlight(name: string) {
+  return /^(?:spotlight-|\d{4}-\d{2}-\d{2}[_ -]+spotlight-)/i.test(name);
+}
 export const catalog = signal<Photo[]>([]);
 export const photos = computed(() => catalog().filter(p => collection() === (p.id ? "spotlight" : "bing")));
 interface LocalListing { folder: string; names: string[] }
@@ -31,6 +36,9 @@ export const localFiles = computed(() => {
   const hidden = removing();
   return hidden.size ? names.filter(name => !hidden.has(fileKey(folder, name))) : names;
 });
+export const localBingFiles = computed(() => localFiles().filter(name => !isLocalSpotlight(name)));
+export const localSpotlightFiles = computed(() => localFiles().filter(isLocalSpotlight));
+export const localCollectionFiles = computed(() => localCollection() === "spotlight" ? localSpotlightFiles() : localBingFiles());
 let scanVersion = 0;
 export async function scanLocalFiles() {
   const version = ++scanVersion;

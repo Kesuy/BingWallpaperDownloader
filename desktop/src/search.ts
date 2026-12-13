@@ -1,5 +1,5 @@
 import { computed, effect, signal } from "nsh";
-import { catalog, entries, localFiles, page, type Photo } from "./library";
+import { catalog, entries, localCollectionFiles, page, type Photo } from "./library";
 
 export const searchOpen = signal(false);
 export const searchDraft = signal("");
@@ -90,7 +90,7 @@ class TextIndex {
 
 const snapshot = computed(() => {
   if (!searchOpen()) return null;
-  if (page() === "local") return localFiles();
+  if (page() === "local") return localCollectionFiles();
   return searchBoth() ? [...catalog()].sort((a, b) => b.date.localeCompare(a.date)) : entries();
 });
 const index = signal<TextIndex | null>(null);
@@ -123,5 +123,5 @@ const matches = computed(() => {
 });
 export const searchBusy = () => searching() && index()?.items !== snapshot();
 export const galleryResults = computed(() => page() === "local" ? [] : (matches() as Photo[] | null) ?? entries());
-export const fileResults = computed(() => page() !== "local" ? [] : (matches() as string[] | null) ?? localFiles());
+export const fileResults = computed(() => page() !== "local" ? [] : (matches() as string[] | null) ?? localCollectionFiles());
 export const matchCount = () => matches()?.length ?? 0;

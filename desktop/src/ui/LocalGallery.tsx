@@ -9,7 +9,7 @@ import { Library } from "wallpaper-native";
 import { canApply, run, notify, reportError, smoothWheel, t } from "../preferences";
 import { LockScreenAction, WallpaperAction } from "./WallpaperAction";
 import { PhotoViewer } from "./PhotoViewer";
-import { deleteLocalFiles, localFolder, scanLocalFiles } from "../library";
+import { deleteLocalFiles, localFolder, localCollection, scanLocalFiles } from "../library";
 import { columns } from "./Gallery";
 import { Action, AlertActions } from "./Action";
 
@@ -145,6 +145,16 @@ export function LocalGallery(props: { sidebarWidth: number }) {
   });
   let grid: ListRef | undefined;
   let lastOffset = 0, restoreOffset: number | undefined;
+  effect(() => {
+    void localCollection();
+    selection.set([]);
+    preview.set("");
+    confirm.set(null);
+    restoreOffset = undefined;
+    lastOffset = 0;
+    const timer = setTimeout(() => grid?.scrollToOffset({ offset: 0, animated: false }), 0);
+    return () => clearTimeout(timer);
+  });
   effect(() => {
     const key = searchSection();
     if (!grid || (!key && restoreOffset === undefined)) return;
