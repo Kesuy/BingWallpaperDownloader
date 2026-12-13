@@ -10,7 +10,7 @@ permissions:
   contents: write
 concurrency:
   group: upstream-native-import
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   import:
     runs-on: ubuntu-latest
@@ -27,19 +27,28 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/pandaligx/bing-wallpaper-lib.git
           git fetch --no-tags upstream main
-          git checkout -b upstream-custom 72a2ab7c845378b3198af230c4ae08bb663dd5b9
+          if git ls-remote --exit-code --heads origin upstream-custom >/dev/null 2>&1; then
+            git fetch origin upstream-custom
+            git checkout -b upstream-custom FETCH_HEAD
+            git merge-base --is-ancestor 72a2ab7c845378b3198af230c4ae08bb663dd5b9 HEAD
+          else
+            git checkout -b upstream-custom 72a2ab7c845378b3198af230c4ae08bb663dd5b9
+          fi
           cp -a "$RUNNER_TEMP/overlay/." .
           # Preserve upstream workflow definitions without running its mirrors, release jobs or scheduled writes.
           mkdir -p .github/upstream-workflows
-          git mv .github/workflows/* .github/upstream-workflows/
+          if compgen -G '.github/workflows/*' >/dev/null; then git mv .github/workflows/* .github/upstream-workflows/; fi
           git add -A
-          git commit -m "Customize native wallpaper library filenames and Bing download provider"
+          if ! git diff --cached --quiet; then git commit -m "Customize native wallpaper library filenames and Bing download provider"; fi
           git push origin HEAD:refs/heads/upstream-custom
-          git push origin ${{ github.sha }}:refs/heads/legacy-pyside6
   windows:
     needs: import
-    runs-on: windows-latest
-    timeout-minutes: 60
+    runs-on: windows-2022
+    timeout-minutes: 100
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,7 +57,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          NSH_ARCHIVE: nsh-x86_64-pc-windows-msvc.zip
+          NSH_ARCHIVE: nsh-windows-x86_64.zip
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
