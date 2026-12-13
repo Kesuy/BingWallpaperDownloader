@@ -22,7 +22,7 @@ try {
     $binary = Join-Path $targetDir 'x86_64-pc-windows-msvc/release/bing-wallpaper-desktop.exe'
     & (Join-Path $PSScriptRoot 'check_windows_imports.ps1') -ExePath $binary -MinimumWindows1809
     $out = New-Item -ItemType Directory -Force -Path $OutputDirectory
-    $artifact = Join-Path $out "BingWallpaperLib-v$($manifest.version)-windows-x64.exe"
+    $artifact = Join-Path $out "BingWallpaperDownloader-v$($manifest.version)-windows-x64.exe"
     Copy-Item -LiteralPath $binary -Destination $artifact
     Get-FileHash $artifact -Algorithm SHA256
 } finally {

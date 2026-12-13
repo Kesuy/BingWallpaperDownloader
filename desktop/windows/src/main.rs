@@ -74,7 +74,7 @@ fn main() -> ExitCode {
         AppSource::Bundle(bundle.with_app_id(Some("cn.lgxng.bingwallpaperlib"))),
         AppOptions {
             app_id: "cn.lgxng.bingwallpaperlib".into(),
-            title: format!("必应每日壁纸库 v{}", env!("CARGO_PKG_VERSION")),
+            title: format!("BingWallpaperDownloader v{}", env!("CARGO_PKG_VERSION")),
             size: (1160, 780),
             single_instance: true,
             acquire_profile: Some(legacy_profile::acquire),

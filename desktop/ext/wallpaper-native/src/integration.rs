@@ -1,4 +1,4 @@
-use crate::{paths, region};
+use crate::paths;
 use anyhow::{Context, Result, ensure};
 use std::path::PathBuf;
 #[cfg(not(windows))]
@@ -71,13 +71,11 @@ pub fn open_location(kind: &str) -> Result<()> {
     } else if let Some(id) = kind.strip_prefix("spotlight-source:") {
         PathBuf::from(crate::spotlight::source_page(id)?)
     } else {
-        let repo = match region::selected()?.context("请选择更新地区")? {
-            region::Source::GitHub => "https://github.com/pandaligx/bing-wallpaper-lib",
-            region::Source::GitCode => "https://gitcode.com/gcw_qWIjmve7/bing-wallpaper-lib",
-        };
+        let repo = "https://github.com/Kesuy/BingWallpaperDownloader";
         PathBuf::from(match kind {
             "project" => repo.to_owned(),
             "releases" => format!("{repo}/releases"),
+            "license" => format!("{repo}/blob/main/NOTICE.md"),
             _ => anyhow::bail!("无效的位置"),
         })
     };

@@ -415,10 +415,12 @@ export function Settings() {
             </View>
           </SettingsGroup>
           <SettingsGroup id="group-about" label={t("About")} icon="info">
-            <Text class="text-sm text-foreground">{t("Bing Wallpaper Library")}</Text>
+            <Text class="text-sm text-foreground">BingWallpaperDownloader</Text>
+            <Text class="text-xs text-muted-foreground">GPL-3.0 · © 2023–2026 小南瓜 · Modified by Kesuy · No warranty</Text>
+            <Action icon="external-link" label="GPL-3.0 / NOTICE" press={() => run(() => Library.openLocation("license"))} />
             <View class="min-h-8 flex-row flex-wrap items-center gap-2">
               <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-                {t("Version")} {Library.appVersion()} ({appInfo().build}) · © 2023-2026 小南瓜
+                {t("Version")} {Library.appVersion()} ({appInfo().build}) · Kesuy
               </Text>
               <Action
                 row

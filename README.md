@@ -1,67 +1,44 @@
-# Bing Daily Wallpaper Library
-
-> **Custom edition by Kesuy.** Based on [pandaligx/bing-wallpaper-lib](https://github.com/pandaligx/bing-wallpaper-lib) under GPL-3.0. Adds selectable Bing CDN / bing.ee123.net download sources and simplified Bing/Spotlight filenames. See [custom edition notes](CUSTOM-EDITION.md). For this edition's builds see [Actions](https://github.com/Kesuy/BingWallpaperDownloader/actions); upstream release links below refer to the original author's builds, not this edition.
+# BingWallpaperDownloader
 
 **English** · [简体中文](README.zh-CN.md)
 
-Explore Bing daily wallpapers and Windows Spotlight on Windows and Linux. Search by title, place or date, save favorites, batch download 4K photos or change your desktop wallpaper each day.
+A desktop wallpaper browser and downloader for Bing daily wallpapers and Windows Spotlight, maintained by Kesuy.
 
-[![GitHub Stars](https://img.shields.io/github/stars/pandaligx/bing-wallpaper-lib?style=flat&label=GitHub%20Stars&color=916819)](https://github.com/pandaligx/bing-wallpaper-lib/stargazers)
-[![Total GitHub release asset downloads](https://img.shields.io/github/downloads/pandaligx/bing-wallpaper-lib/total?style=flat&label=GitHub%20downloads&color=286B78)](https://github.com/pandaligx/bing-wallpaper-lib/releases)
-[![Windows x64 and Linux x86_64](docs/badges/platforms.svg)](#download)
-[![Rust + NSH](docs/badges/project.svg)](desktop/README.md)
+[![Stars](https://img.shields.io/github/stars/Kesuy/BingWallpaperDownloader)](https://github.com/Kesuy/BingWallpaperDownloader/stargazers)
+[![Build](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml/badge.svg)](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
-## Download
+## Features
 
-[![Free download for Windows x64](docs/badges/download-windows-en.svg)](https://github.com/pandaligx/bing-wallpaper-lib/releases/download/v0.3.4/BingWallpaperLib-v0.3.4-windows-x64.exe)
-[![Free download for Linux x86_64](docs/badges/download-linux-en.svg)](https://github.com/pandaligx/bing-wallpaper-lib/releases/download/v0.3.4/BingWallpaperLib-v0.3.4-linux-x86_64.AppImage)
+- Independent Bing and Spotlight galleries with date navigation, search, previews and favorites.
+- Batch downloads by month, date range or all available history.
+- Two selectable Bing download providers: official Bing CDN and `bing.ee123.net`, configurable in Settings → Storage.
+- Original UHD, 4K, 2K and 1K options; actual quality depends on the source image.
+- Pause, resume and retry, local gallery and automatic wallpaper scheduling.
+- Light/dark themes and multiple interface languages.
 
-| System | Getting started |
-| --- | --- |
-| Windows x64 | Open the portable executable. The target is Windows 10 1809 or later. Tested on Windows 11. |
-| Linux x86_64 | Allow the AppImage to run as a program in its file properties, then open it. The package includes its GTK runtime and supports GNOME and KDE Plasma. |
+## File naming
 
-On Windows and Linux, update from 0.3.3 in the app. When the download finishes, use the restart button in the title bar.
+```text
+2026-12-13 - 夕阳下的冰岛马.jpg
+spotlight-2026-12-13 - 警戒的美洲驼.jpg
+spotlight-2026-12-13 - Shy sprinter.jpg
+```
 
-Version 0.3.4 is distributed through GitHub and GitCode. [Release notes](docs/releases/0.3.4.md#english) · [GitHub Releases](https://github.com/pandaligx/bing-wallpaper-lib/releases/tag/v0.3.4) · [GitCode Releases](https://gitcode.com/gcw_qWIjmve7/bing-wallpaper-lib/releases/v0.3.4)
+Spotlight originals without titles use the source filename. Same-name conflicts are numbered, and resized variants retain a size suffix.
 
-## The home gallery
+## Download and build
 
-**Light mode.** The latest Bing photo takes the center of the home page. Use the arrows to explore the past two weeks or pick a month in the sidebar. The screenshots show the Windows 0.3.1 app.
+Windows x64 builds of this edition are available as workflow artifacts after the [Native Windows build](https://github.com/Kesuy/BingWallpaperDownloader/actions/workflows/native-windows.yml) succeeds. The native edition is still being validated; earlier Python releases are not the current native application.
 
-[![Light home gallery in English, with the December 2 cover above the photo grid](docs/screenshots/0.3.1/home-en-light.webp)](docs/screenshots/0.3.1/home-en-light.webp)
+Build with Rust and the pinned NSH 0.9.0 CLI:
 
-## Browse and download
+```powershell
+./scripts/build-nsh-windows.ps1
+```
 
-- Search both collections with the magnifier in the title bar. Spotlight includes built-in thumbnails and shows loading progress for full-resolution previews. In China, recent Spotlight photos use Microsoft’s Office CDN first.
-- Start with the latest photo or jump to any month in the sidebar. The archive opens offline and refreshes every 30 minutes when connected. Use the arrow keys to browse 1080p previews and Escape to return.
-- Choose a month, all history, favorites or a date range in the download center, then select **Start download**. Original UHD is the default. You can also choose 4K, 2K or 1K. Pause, retry or clear tasks. Matching photos already on disk are reused.
-- Open your download folder in the local gallery to preview photos, set wallpaper or select multiple files for deletion. The confirmation shows how many files you selected.
+Linux source is included, but this edition does not currently publish a validated Linux package.
 
-**Dark mode.** The sidebar, title bar and gallery share a dark background. Dates and photo captions stay visible as you browse.
+## License and credits
 
-[![Dark home gallery in English, showing the same cover and dated thumbnails](docs/screenshots/0.3.1/home-en-dark.webp)](docs/screenshots/0.3.1/home-en-dark.webp)
-
-## Automatic wallpaper and preferences
-
-Set a daily time or change wallpaper every 1–1439 minutes after login. The repeating schedule can use the latest image on its first successful run each day and then choose from history or favorites. Windows and Plasma support individual monitors. GNOME sets the whole desktop. Other Linux desktops use the wallpaper portal when available.
-
-Appearance and language follow the system by default. Choose light or dark mode, adjust the font size, and change the download folder, login startup or tray behavior in Settings. The interface supports Chinese, English, Japanese, Korean, Russian and French.
-
-The palette and language buttons in the title bar work while the gallery stays open. This recording switches from light to dark and from Chinese to English, then back.
-
-![The running app switching theme and interface language from the title bar](docs/screenshots/0.3.1/theme-language.webp)
-
-## Upgrading from 0.2.37
-
-Save `BingWallpaperLib-v0.3.4-windows-x64.exe` alongside your old executable, quit the classic app from the system tray and open the new file. You can reopen the classic app at any time. The new version reads your favorites, archive and download path from `%LOCALAPPDATA%\BingWallpaperLib`. Your first settings edit saves the original file as `settings.pre-nsh.json`. Unfinished downloads with an `.aria2` file stay on disk.
-
-Version 0.3.0 introduced the Rust + NSH interface and the built-in gosh-dl download engine. Updates come from GitCode in mainland China and GitHub elsewhere. The update region and interface language can be chosen independently. Gitee hosts the final 0.3.0 transition release. [Classic Windows version 0.2.37](https://github.com/pandaligx/bing-wallpaper-lib/releases/tag/v0.2.37) · [Migration notes](docs/releases/0.3.0.md#english)
-
-## Development and credits
-
-The desktop application uses NSH and Rust. The root Rust project preserves the old Windows implementation for migration tests. [Desktop build guide](desktop/README.md) · [Validation records](desktop/VALIDATION.md) · [Maintenance guide](AGENTS.md)
-
-The bundled archive syncs every four hours and incorporates verified corrections. Photographs belong to their photographers and respective rights holders. [Upstream archive](https://github.com/zxyongyo/bing-daily-wallpaper) · [Corrections](assets/data/zxyongyo-bing-wallpaper-corrections.json)
-
-© 2023–2026 小南瓜 · [GPL-3.0](LICENSE)
+This is a modified GPL-3.0 project, modified by Kesuy in December 2026. See [LICENSE](LICENSE) and [NOTICE](NOTICE.md) for copyright, upstream attribution and source details. Wallpaper images remain the property of their respective rights holders. Distributed without warranty.

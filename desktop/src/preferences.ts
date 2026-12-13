@@ -174,13 +174,7 @@ const extras: Record<string, string[]> = {
   Close: ["关闭", "閉じる", "닫기", "Закрыть", "Fermer"],
   Previous: ["上一张", "前へ", "이전", "Назад", "Précédent"],
   Next: ["下一张", "次へ", "다음", "Далее", "Suivant"],
-  "Bing Wallpaper Library": [
-    "必应每日壁纸库",
-    "Bing 毎日の壁紙",
-    "Bing 일일 배경 화면",
-    "Библиотека обоев Bing",
-    "Photothèque Bing",
-  ],
+  "Bing Wallpaper Library": ["必应壁纸下载器", "BingWallpaperDownloader", "BingWallpaperDownloader", "BingWallpaperDownloader", "BingWallpaperDownloader"],
   Diagnostics: [
     "问题反馈与诊断",
     "フィードバックと診断",

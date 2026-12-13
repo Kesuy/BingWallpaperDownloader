@@ -98,7 +98,7 @@ pub fn report() -> Result<String> {
         format!("\n{}\nSystem material: {materials}", read())
     }).unwrap_or_default();
     Ok(format!(
-        "Bing Wallpaper Library {}.{} · {} {}{graphics}\n{}",
+        "BingWallpaperDownloader {}.{} · {} {}{graphics}\n{}",
         env!("CARGO_PKG_VERSION"), serde_json::from_str::<serde_json::Value>(
             include_str!("../../../nsh.json")
         )?["build"],
@@ -128,7 +128,7 @@ where
 }
 
 pub fn issue() -> Result<PathBuf> {
-    let mut url = url::Url::parse("https://github.com/pandaligx/bing-wallpaper-lib/issues/new")?;
+    let mut url = url::Url::parse("https://github.com/Kesuy/BingWallpaperDownloader/issues/new")?;
     let log = report()?;
     let mut tail: Vec<char> = log.chars().rev().take(900).collect();
     tail.reverse();
