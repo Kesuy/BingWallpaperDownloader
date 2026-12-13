@@ -213,3 +213,21 @@ test("clears thousands of paused records in one confirmation and retains finishe
   await app.keyboard.press("left");
   await app.waitFor("remove-" + photos[0].date);
 });
+
+
+test("insufficient resolution is skipped, not failed, and can be retried", async () => {
+  const date = "2026-12-12";
+  const app = await open("./App.tsx", {width:1050,height:740,locale:"en-US",modules:{"wallpaper-native":{
+    "Library.source":"","Library.catalog":JSON.stringify([{date,headline:"Low resolution",description:"",thumbnail:"",preview:""}]),
+    "Library.downloadHistory":"[]","Library.beginDownload":null,"Library.finishDownload":null,"Library.saveDownloadHistory":null,
+    "Library.download":()=>{throw Error("queue:resolution:1920×1080 < 3840×2160");},
+  }}});
+  await app.waitFor("nav-downloads");
+  await app.press("nav-downloads");
+  await app.press("batch-all");
+  await app.press("start-batch");
+  await app.waitFor("retry-"+date);
+  expect(app.accessibility("filter-Failed")?.name).toBe("Failed · 0");
+  expect(app.accessibility("filter-Finished")?.name).toBe("Finished · 1");
+  expect(app.texts().some(line=>line.includes("1920×1080"))).toBe(true);
+});

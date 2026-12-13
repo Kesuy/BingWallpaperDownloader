@@ -202,6 +202,9 @@ pub struct AppSettings {
     pub download_resolution: DownloadResolution,
     #[serde(default)]
     pub bing_download_source: BingDownloadSource,
+    /// Skip images below the requested resolution instead of saving a lower-quality fallback.
+    #[serde(default)]
+    pub skip_low_resolution: bool,
     /// 是否创建系统托盘图标并保持后台能力；默认关闭。
     #[serde(default = "default_background_resident_enabled")]
     pub background_resident_enabled: bool,
@@ -273,6 +276,7 @@ impl Default for AppSettings {
             wallpaper_target: WallpaperTarget::default(),
             download_resolution: DownloadResolution::default(),
             bing_download_source: BingDownloadSource::default(),
+            skip_low_resolution: false,
             background_resident_enabled: true,
             startup_enabled: false,
             auto_wallpaper_enabled: false,

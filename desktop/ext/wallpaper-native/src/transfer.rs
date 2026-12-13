@@ -172,11 +172,36 @@ pub fn validate_image(path: &Path) -> Result<(u32, u32)> {
     Ok((width, height))
 }
 
+fn minimum_resolution(resolution: DownloadResolution) -> (u32,u32) {
+    match resolution {
+        DownloadResolution::Original | DownloadResolution::FourK => (3840,2160),
+        DownloadResolution::TwoK => (2560,1440),
+        DownloadResolution::OneK => (1920,1080),
+    }
+}
+fn meets_resolution((w,h):(u32,u32), resolution: DownloadResolution) -> bool {
+    let (long,short) = minimum_resolution(resolution);
+    w.max(h) >= long && w.min(h) >= short
+}
+fn enforce_resolution(size:(u32,u32), resolution:DownloadResolution, strict:bool) -> Result<()> {
+    if strict && !meets_resolution(size,resolution) {
+        let (w,h) = size;
+        let (rw,rh) = minimum_resolution(resolution);
+        anyhow::bail!("queue:resolution:{w}×{h} < {rw}×{rh}");
+    }
+    Ok(())
+}
+
 /// Pick a destination without replacing an existing original or an aria2 partial.
-fn destination(
+#[cfg(test)]
+fn destination(root:&Path, entry:&WallpaperEntry, resolution:DownloadResolution) -> Result<(PathBuf,bool)> {
+    destination_with_policy(root,entry,resolution,false)
+}
+fn destination_with_policy(
     root: &Path,
     entry: &WallpaperEntry,
     resolution: DownloadResolution,
+    strict: bool,
 ) -> Result<(PathBuf, bool)> {
     let original = root.join(entry.download_file_name());
     let suffix = match resolution {
@@ -213,7 +238,8 @@ fn destination(
                 DownloadResolution::OneK => dimensions == (1920, 1080),
                 DownloadResolution::Original => dimensions.0 > 2900,
             };
-            if matches || (known_resolution && !matches!(resolution, DownloadResolution::Original | DownloadResolution::FourK)) {
+            if (!strict || meets_resolution(dimensions,resolution)) &&
+                (matches || (known_resolution && !matches!(resolution, DownloadResolution::Original | DownloadResolution::FourK))) {
                 return Ok((path.clone(), true));
             }
         }
@@ -221,16 +247,16 @@ fn destination(
     if let Some(path) = available { return Ok((path,false)); }
     // Earlier releases could label a 1080p file as UHD. Preserve it and
     // allocate a new name for the correctly requested original.
-    if matches!(resolution, DownloadResolution::Original | DownloadResolution::FourK) {
+    if strict || matches!(resolution, DownloadResolution::Original | DownloadResolution::FourK) {
         for n in 2..=10000 {
             let candidate = original.with_extension(format!("{suffix}.{n}.jpg"));
             if candidate.try_exists()? {
                 if std::fs::symlink_metadata(&candidate)?.file_type().is_file()
-                    && validate_image(&candidate).is_ok_and(|(w,h)| match resolution {
+                    && validate_image(&candidate).is_ok_and(|(w,h)| if strict { meets_resolution((w,h),resolution) } else { match resolution {
                         DownloadResolution::Original => w > 2900,
                         DownloadResolution::FourK => (w,h) == (3840,2160),
                         _ => false
-                    }) { return Ok((candidate,true)); }
+                    }}) { return Ok((candidate,true)); }
             } else if !candidate.with_extension("jpg.aria2").try_exists()? {
                 return Ok((candidate,false));
             }
@@ -343,6 +369,11 @@ pub async fn controlled_download(
     std::fs::create_dir_all(&staging)?;
     let resolution = settings.download_resolution;
     let bing_source = settings.bing_download_source;
+    let strict = settings.skip_low_resolution;
+    if let ImageSource::Spotlight(p) = &entry {
+        // The archive pins both the original dimensions and SHA-256.
+        enforce_resolution((p.width,p.height),resolution,strict)?;
+    }
     let id = match &entry {
         ImageSource::Bing(p) => p.date.to_string(),
         ImageSource::Spotlight(p) => p.id.clone(),
@@ -362,7 +393,7 @@ pub async fn controlled_download(
     let (final_path, existing, local_original, entry) = tokio::task::spawn_blocking(move || {
         let root = selection_root;
         match entry {
-        ImageSource::Bing(p) => destination(&root, &p, resolution)
+        ImageSource::Bing(p) => destination_with_policy(&root, &p, resolution,strict)
             .map(|(path, ready)| (path, ready, None, ImageSource::Bing(p))),
         ImageSource::Spotlight(p) => {
             let (path, existing, original) = spotlight_destination(&root, &p, variant)?;
@@ -410,7 +441,7 @@ pub async fn controlled_download(
             };
             let (origin, temporary) = match origin {
                 Ok(origin) => (origin,temporary),
-                Err(error) if bing_source == BingDownloadSource::Official && resolution == DownloadResolution::Original && url != photo.url => {
+                Err(error) if bing_source == BingDownloadSource::Official && (resolution == DownloadResolution::Original || (strict && resolution == DownloadResolution::FourK)) && url != photo.url => {
                     // A genuine historic UHD asset may no longer exist. Only
                     // original mode may fall back to the recorded official URL.
                     log::warn!("UHD unavailable for {}: {error:#}",photo.date);
@@ -419,7 +450,7 @@ pub async fn controlled_download(
                         result = probe(image_client()?, &photo.url, None) => result?,
                         _ = receiver.changed() => { queue::check(*receiver.borrow())?; anyhow::bail!("任务已结束"); }
                     };
-                    (origin,format!("{}-Original-Official-archive.part",photo.date))
+                    (origin,format!("{}-{resolution:?}-Official-archive.part",photo.date))
                 }
                 Err(error) => return Err(error),
             };
@@ -433,6 +464,7 @@ pub async fn controlled_download(
         }
         verify_download_ending(&temp)?;
         let dimensions = validate_image(&temp)?;
+        enforce_resolution(dimensions,resolution,strict)?;
         if let ImageSource::Spotlight(photo) = &entry {
             ensure!(dimensions == (photo.width, photo.height), "聚焦原图尺寸不符");
             check_original(&temp,&photo.id)?;
@@ -450,7 +482,7 @@ pub async fn controlled_download(
             ensure!(dimensions == (3840,2160), "所选来源未返回 3840×2160 图片，实际尺寸 {}×{}", dimensions.0, dimensions.1);
         }
         let variant = if matches!(entry, ImageSource::Bing(_)) && bing_source == BingDownloadSource::Ee123 {
-            ensure!(dimensions.0 > 2900, "第三方来源未返回 UHD 壁纸");
+            if !strict { ensure!(dimensions.0 > 2900, "第三方来源未返回 UHD 壁纸"); }
             match resolution {
                 DownloadResolution::Original | DownloadResolution::FourK => None,
                 DownloadResolution::TwoK => Some((2560, 1440)),
@@ -1114,6 +1146,20 @@ mod tests {
             destination(temp.path(), &entry, DownloadResolution::OneK).unwrap(),
             (original.with_extension("1k.jpg"), true)
         );
+    }
+
+    #[test]
+    fn strict_resolution_checks_actual_dimensions_without_upscaling() {
+        use DownloadResolution::*;
+        assert!(!meets_resolution((1920,1080),Original));
+        assert!(!meets_resolution((3000,2000),Original));
+        assert!(meets_resolution((3840,2160),Original));
+        assert!(meets_resolution((2160,3840),FourK));
+        assert!(meets_resolution((2560,1440),TwoK));
+        assert!(!meets_resolution((1920,1080),TwoK));
+        assert!(meets_resolution((1920,1080),OneK));
+        assert!(enforce_resolution((1920,1080),Original,false).is_ok());
+        assert!(enforce_resolution((1920,1080),Original,true).unwrap_err().to_string().starts_with("queue:resolution:"));
     }
 
     #[test]

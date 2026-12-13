@@ -1,8 +1,8 @@
 {
   "name": "BingWallpaperDownloader",
   "id": "cn.lgxng.bingwallpaperlib",
-  "version": "0.3.7",
-  "build": 66,
+  "version": "0.3.8",
+  "build": 67,
   "singleInstance": true,
   "window": { "title": "BingWallpaperDownloader" },
   "icon": "icon.png",

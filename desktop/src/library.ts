@@ -317,6 +317,12 @@ async function worker() {
       } catch (err) {
         if (String(err).includes("queue:paused")) change(date, { state: "Pause" });
         else if (String(err).includes("queue:cancelled")) change(date, { state: "Cancelled" });
+        else if (String(err).includes("queue:resolution:")) {
+          const sizes = String(err).split("queue:resolution:")[1];
+          const reason = t("Resolution insufficient") + " · " + sizes;
+          change(date, { state: "Skipped", error: reason, path: undefined });
+          if (job.apply) notify(reason);
+        }
         else {
           change(date, { state: "Failed", error: String(err) });
           reportError(err);

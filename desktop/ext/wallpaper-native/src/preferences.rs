@@ -34,6 +34,7 @@ pub fn update(patch: &str) -> Result<String> {
                 key.as_str(),
                 "download_resolution"
                     | "bing_download_source"
+                    | "skip_low_resolution"
                     | "wallpaper_target"
                     | "download_dir"
                     | "theme_preference"

@@ -53,7 +53,7 @@ function Task(props: { job: Job }) {
               press={() => void stopJob(job(), true)}
             />
           </If>
-          <If when={job().state === "Failed" || job().state === "Pause" || job().state === "Cancelled"}>
+          <If when={job().state === "Failed" || job().state === "Pause" || job().state === "Cancelled" || (job().state === "Skipped" && !!job().error)}>
             <Action
               icon={job().state === "Pause" ? "play" : "rotate-ccw"}
               id={"retry-" + photoKey(job().photo)}
@@ -72,7 +72,7 @@ function Task(props: { job: Job }) {
         </View>
       </View>
       <If when={job().error || (details() && job().path)}>
-        <Text class={job().error ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+        <Text class={job().error && job().state !== "Skipped" ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
           {job().error || job().path}
         </Text>
       </If>

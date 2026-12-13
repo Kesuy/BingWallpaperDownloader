@@ -233,6 +233,11 @@ export function Settings() {
               ])}
               choose={(v) => save({ download_resolution: v })}
             />
+            <Toggle id="skip-low-resolution"
+              label={t("Skip lower-resolution wallpapers")}
+              value={s().skip_low_resolution ?? false}
+              change={(skip_low_resolution) => save({ skip_low_resolution })} />
+            <Text class="text-xs text-muted-foreground">{t("UHD requires at least 3840 × 2160")}</Text>
           </SettingsGroup>
           <SettingsGroup id="group-desktop" icon="monitor" label={t("Desktop and startup")}>
             <View class="min-h-8 flex-row items-center gap-2">
