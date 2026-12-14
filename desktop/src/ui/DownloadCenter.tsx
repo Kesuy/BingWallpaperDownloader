@@ -147,16 +147,15 @@ export function DownloadCenter() {
       .filter((j) => j.state !== "Active" && j.state !== "Waiting")
       .map((j) => photoKey(j.photo)),
   );
-  const groups = ["All tasks", "Queued", "Pause", "Finished", "Failed"] as const;
+  const groups = ["All tasks", "Queued", "Pause", "Done", "Skipped", "Failed", "Cancelled"] as const;
   type Group = (typeof groups)[number];
   const group = signal<Group>("All tasks");
   function category(state: Job["state"]): Group {
     if (state === "Waiting" || state === "Active") return "Queued";
-    if (state === "Pause" || state === "Failed") return state;
-    return "Finished";
+    return state;
   }
   const counts = computed(() => {
-    const result = { "All tasks": jobs().length, Queued: 0, Pause: 0, Finished: 0, Failed: 0 };
+    const result = { "All tasks": jobs().length, Queued: 0, Pause: 0, Done: 0, Skipped: 0, Failed: 0, Cancelled: 0 };
     for (const job of jobs()) result[category(job.state)]++;
     return result;
   });

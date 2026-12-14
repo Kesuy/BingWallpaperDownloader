@@ -20,7 +20,7 @@ test("finishing the last of 29 monthly downloads clears its last progress sample
   await app.press("nav-downloads");
   await app.press("batch-month");
   await app.press("start-batch");
-  await app.waitUntil(() => app.accessibility("filter-Finished")?.name === "Finished · 29");
+  await app.waitUntil(() => app.accessibility("filter-Done")?.name === "Done · 1" && app.accessibility("filter-Skipped")?.name === "Skipped · 28");
   expect(app.accessibility("filter-Queued")?.name).toBe("Queued · 0");
   await app.scroll("task-list", 2500);
   await app.waitFor("details-" + last);
@@ -206,10 +206,10 @@ test("clears thousands of paused records in one confirmation and retains finishe
   await app.waitFor("role:alertdialog[Remove task · 2399]");
   await app.press("confirm-remove-tasks");
   await app.waitUntil(() => remaining === 1);
-  await app.press("filter-Finished");
+  await app.press("filter-Done");
   await app.waitFor("remove-" + photos[0].date);
   await app.keyboard.press("right");
-  await app.waitUntil(() => app.accessibility("filter-Failed")?.checked === "true");
+  await app.waitUntil(() => app.accessibility("filter-Skipped")?.checked === "true");
   await app.keyboard.press("left");
   await app.waitFor("remove-" + photos[0].date);
 });
@@ -228,7 +228,8 @@ test("insufficient resolution is skipped, not failed, and can be retried", async
   await app.press("start-batch");
   await app.waitFor("retry-"+date);
   expect(app.accessibility("filter-Failed")?.name).toBe("Failed · 0");
-  expect(app.accessibility("filter-Finished")?.name).toBe("Finished · 1");
+  expect(app.accessibility("filter-Skipped")?.name).toBe("Skipped · 1");
+  expect(app.accessibility("filter-Done")?.name).toBe("Done · 0");
   expect(app.texts().some(line=>line.includes("1920×1080"))).toBe(true);
 });
 
@@ -272,4 +273,31 @@ test("download categories are independent of Home and combine ranges and favorit
   await app.press("start-batch");
   await app.waitUntil(()=>calls.length===3);
   expect(calls.slice().sort()).toEqual([date,spotlight,other].sort());
+});
+
+test("successful, skipped, failed and cancelled task filters are mutually exclusive", async () => {
+  const dates = ["2026-12-14","2026-12-13","2026-12-12","2026-12-11","2026-12-10"];
+  const states = ["Done","Skipped","Skipped","Failed","Cancelled"];
+  const app = await open("./App.tsx",{platform:"windows",width:1180,height:780,locale:"en-US",reducedMotion:true,
+    modules:{"wallpaper-native":{
+      "Library.source":"","Library.catalog":JSON.stringify(dates.map(date=>({date,headline:date,description:"",thumbnail:"",preview:""}))),
+      "Library.downloadHistory":JSON.stringify(dates.map((date,i)=>({date,state:states[i],apply:false,...(i===2?{error:"Resolution insufficient"}:{})}))),
+      "Library.saveDownloadHistory":null
+    }}});
+  await app.waitFor("nav-downloads");
+  await app.press("nav-downloads");
+  await app.waitUntil(()=>app.accessibility("filter-Skipped")?.name==="Skipped · 2");
+  expect(app.accessibility("filter-Done")?.name).toBe("Done · 1");
+  expect(app.accessibility("filter-Failed")?.name).toBe("Failed · 1");
+  expect(app.accessibility("filter-Cancelled")?.name).toBe("Cancelled · 1");
+  await app.press("filter-Done");
+  await app.waitFor("remove-"+dates[0]);
+  await app.waitFor("remove-"+dates[1],{state:"gone"});
+  await app.press("filter-Skipped");
+  await app.waitFor("remove-"+dates[1]);
+  await app.waitFor("remove-"+dates[2]);
+  await app.waitFor("remove-"+dates[0],{state:"gone"});
+  await app.press("filter-Failed");
+  await app.waitFor("remove-"+dates[3]);
+  await app.waitFor("remove-"+dates[2],{state:"gone"});
 });
