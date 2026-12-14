@@ -231,3 +231,45 @@ test("insufficient resolution is skipped, not failed, and can be retried", async
   expect(app.accessibility("filter-Finished")?.name).toBe("Finished · 1");
   expect(app.texts().some(line=>line.includes("1920×1080"))).toBe(true);
 });
+
+
+test("download categories are independent of Home and combine ranges and favorites by photo identity", async () => {
+  const date = "2026-12-12";
+  const spotlight = "spotlight-" + "a".repeat(64);
+  const other = "spotlight-" + "b".repeat(64);
+  const calls: string[] = [];
+  const photos = [
+    {date,headline:"Bing",description:"",thumbnail:"",preview:""},
+    {date,id:spotlight,headline:"Spotlight",description:"",thumbnail:"",preview:""},
+    {date:"2026-11-12",id:other,headline:"Older Spotlight",description:"",thumbnail:"",preview:""},
+  ];
+  const app = await open("./App.tsx",{platform:"windows",width:1120,height:760,locale:"en-US",reducedMotion:true,
+    modules:{"wallpaper-native":{
+      "Library.source":"","Library.catalog":JSON.stringify(photos),"Library.favorites":JSON.stringify([date,spotlight]),
+      "Library.downloadHistory":"[]","Library.beginDownload":null,"Library.finishDownload":null,"Library.saveDownloadHistory":null,
+      "Library.download":(key:string)=>{calls.push(key);return JSON.stringify({path:"fixture/"+key+".jpg",reused:false});}
+    }}});
+  await app.waitFor("collection-spotlight");
+  await app.press("collection-spotlight");
+  await app.press("nav-downloads");
+  await app.press("batch-all");
+  expect(app.accessibility("download-kind-bing")?.selected).toBe(true);
+  expect(app.accessibility("start-batch")?.name).toBe("Start download · 1");
+  await app.press("download-kind-spotlight");
+  expect(app.accessibility("start-batch")?.name).toBe("Start download · 3");
+  await app.press("batch-month");
+  expect(app.accessibility("start-batch")?.name).toBe("Start download · 2");
+  await app.press("batch-favorites");
+  expect(app.accessibility("start-batch")?.name).toBe("Start download · 2");
+  await app.press("download-kind-bing");
+  expect(app.accessibility("start-batch")?.name).toBe("Start download · 1");
+  await app.press("batch-all");
+  expect(app.accessibility("start-batch")?.name).toBe("Start download · 2");
+  await app.press("download-kind-spotlight");
+  expect(app.accessibility("start-batch")?.disabled).toBe(true);
+  await app.press("download-kind-bing");
+  await app.press("download-kind-spotlight");
+  await app.press("start-batch");
+  await app.waitUntil(()=>calls.length===3);
+  expect(calls.slice().sort()).toEqual([date,spotlight,other].sort());
+});

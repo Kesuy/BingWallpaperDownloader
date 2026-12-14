@@ -119,6 +119,8 @@ fn spotlight_variant(width: u32, height: u32, resolution: DownloadResolution) ->
 }
 
 fn save_variant(source: &Path, target: &Path, size: (u32, u32), control: &tokio::sync::watch::Sender<crate::queue::State>) -> Result<()> {
+    let (width,height) = validate_image(source)?;
+    ensure!(within_decode_budget(width,height), "超大图片无法安全缩放，请选择 UHD 原图下载");
     let scaled = image::ImageReader::open(source)?.with_guessed_format()?.decode()?
         .resize_exact(size.0, size.1, image::imageops::FilterType::Lanczos3);
     let mut output = tempfile::NamedTempFile::new_in(target.parent().context("找不到壁纸目录")?)?;
@@ -154,17 +156,36 @@ fn verify_download_ending(path: &Path) -> Result<()> {
     Ok(())
 }
 
+// Keep the decoder's allocation guard separate from the original-file save policy.
+// A large JPEG can be saved byte-for-byte without allocating its full pixel buffer.
+const MAX_FULL_DECODE_PIXELS: u64 = 64 * 1024 * 1024;
+const MAX_LARGE_JPEG_BYTES: u64 = 256 * 1024 * 1024;
+
+fn within_decode_budget(width: u32, height: u32) -> bool {
+    width <= 16384 && height <= 16384
+        && u64::from(width) * u64::from(height) <= MAX_FULL_DECODE_PIXELS
+}
+
 pub fn validate_image(path: &Path) -> Result<(u32, u32)> {
     let reader = image::ImageReader::open(path)?.with_guessed_format()?;
-    let (width, height) = reader.into_dimensions()?;
-    ensure!(
-        width > 0 && height > 0 && width <= 16384 && height <= 16384,
-        "无效的图片尺寸"
-    );
-    ensure!(
-        u64::from(width) * u64::from(height) <= 64 * 1024 * 1024,
-        "图片超过解码限制"
-    );
+    let jpeg = reader.format() == Some(image::ImageFormat::Jpeg);
+    let (width, height) = if jpeg {
+        // Read dimensions from the JPEG header, without initializing a full decoder.
+        let size = imagesize::size(path).context("无法读取 JPEG 图片尺寸")?;
+        (u32::try_from(size.width)?, u32::try_from(size.height)?)
+    } else {
+        reader.into_dimensions()?
+    };
+    ensure!(width > 0 && height > 0, "无效的图片尺寸");
+    if !within_decode_budget(width, height) {
+        ensure!(jpeg && width <= 65535 && height <= 65535, "图片超过解码限制");
+        ensure!(std::fs::metadata(path)?.len() <= MAX_LARGE_JPEG_BYTES, "超大 JPEG 文件超过保存大小上限");
+        // The transfer also checks the reported content length. Spotlight additionally
+        // checks SHA-256. For oversized JPEGs this is structural validation, not
+        // proof that every compressed scan can be decoded.
+        verify_download_ending(path)?;
+        return Ok((width, height));
+    }
     image::ImageReader::open(path)?
         .with_guessed_format()?
         .decode()
@@ -1166,6 +1187,25 @@ mod tests {
         assert_eq!(spotlight_variant(1920,1080,Original),None);
         assert_eq!(spotlight_variant(7680,4320,Original),None);
         assert_eq!(spotlight_variant(3840,2160,TwoK),Some((2560,1440)));
+    }
+
+    #[test]
+    fn oversized_jpeg_original_uses_header_and_end_marker_without_full_decode() {
+        // Patch the SOF of a tiny JPEG to exercise the large-image validation
+        // branch without allocating hundreds of megabytes in a unit test.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.jpg");
+        image::RgbImage::new(8,8).save(&path).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        let sof = bytes.windows(2).position(|p| p == [0xff,0xc0] || p == [0xff,0xc2]).unwrap();
+        bytes[sof+5..sof+7].copy_from_slice(&7000u16.to_be_bytes());
+        bytes[sof+7..sof+9].copy_from_slice(&12000u16.to_be_bytes());
+        std::fs::write(&path,&bytes).unwrap();
+        assert!(!within_decode_budget(12000,7000));
+        assert_eq!(validate_image(&path).unwrap(),(12000,7000));
+        bytes.truncate(bytes.len()-2);
+        std::fs::write(&path,&bytes).unwrap();
+        assert!(validate_image(&path).is_err());
     }
 
     #[test]

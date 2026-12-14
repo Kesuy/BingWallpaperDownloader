@@ -75,6 +75,7 @@ const keys =
 keys.push("Speed", "Remaining");
 export const monthNames = "January February March April May June July August September October November December".split(" ");
 const extras: Record<string, string[]> = {
+  "Download categories": ["下载类别", "ダウンロードの種類", "다운로드 유형", "Категории загрузки", "Catégories de téléchargement"],
   "Skip lower-resolution wallpapers": ["跳过低分辨率壁纸", "指定解像度未満の壁紙をスキップ", "선택한 해상도 미만 배경 화면 건너뛰기", "Пропускать обои меньшего разрешения", "Ignorer les fonds de résolution inférieure"],
   "Resolution insufficient": ["分辨率不足，已跳过", "解像度不足のためスキップ", "해상도 부족으로 건너뜀", "Пропущено: недостаточное разрешение", "Ignoré : résolution insuffisante"],
   "Minimum resolution": ["最低下载分辨率", "最低解像度", "최소 해상도", "Минимальное разрешение", "Résolution minimale"],

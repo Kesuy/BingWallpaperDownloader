@@ -4,7 +4,7 @@ import { Text } from "./Text";
 import { GlassDialog, GlassFace, dialogClass, glass } from "./Glass";
 import { Button } from "nsh/base";
 import type { ViewRef } from "nsh";
-import { catalog, photoKey, enqueue, jobs, removeJobs, pauseJobs, month, stopJob, photos, saved, transfers } from "../library";
+import { catalog, photoKey, enqueue, jobs, removeJobs, pauseJobs, stopJob, saved, transfers } from "../library";
 import type { Job, Photo } from "../library";
 import { smoothWheel, t } from "../preferences";
 import { Action, AlertActions } from "./Action";
@@ -12,6 +12,9 @@ import { RangeCalendar, type DateRange } from "./RangeCalendar";
 import { GlassSegments } from "./GlassSegments";
 
 const range = signal<DateRange>([null, null]);
+// Independent of the home gallery. Remember the selection during navigation.
+const downloadKinds = signal<("bing" | "spotlight")[]>(["bing"]);
+const kindOf = (photo: Photo) => photo.id ? "spotlight" : "bing";
 function Task(props: { job: Job }) {
   const job = () => props.job;
   const details = signal(false);
@@ -25,7 +28,7 @@ function Task(props: { job: Job }) {
         <View class="min-w-0 flex-1 gap-1">
           <Text class="text-xs text-foreground line-clamp-1">{job().photo.headline || job().photo.date}</Text>
           <Text class="text-xs text-muted-foreground">
-            {job().photo.date} · {t(job().state)}
+            {job().photo.date} · {t(job().photo.id ? "Spotlight wallpapers" : "Bing wallpapers")} · {t(job().state)}
           </Text>
         </View>
         <View class="flex-row items-center gap-1">
@@ -99,24 +102,38 @@ export function DownloadCenter() {
   }
   const scope = signal<"all" | "month" | "favorites" | "range" | null>(null);
   const removing = signal<string[]>([]);
-  const min = () => photos()[photos().length - 1]?.date ?? "";
-  const max = () => photos()[0]?.date ?? "";
-  const currentMonth = () => month() || max().slice(0, 7);
+  const availablePhotos = computed(() => catalog().filter(p => downloadKinds().includes(kindOf(p))));
+  const bounds = computed(() => {
+    let min = "", max = "";
+    for (const p of availablePhotos()) {
+      if (!min || p.date < min) min = p.date;
+      if (!max || p.date > max) max = p.date;
+    }
+    return {min,max};
+  });
+  const min = () => bounds().min;
+  const max = () => bounds().max;
+  const currentMonth = () => max().slice(0, 7);
+  const favoritePhotos = computed(() => {
+    const dates = new Set(saved());
+    return availablePhotos().filter(p => dates.has(photoKey(p)));
+  });
+  function toggleKind(kind: "bing" | "spotlight") {
+    downloadKinds.update(kinds => kinds.includes(kind) ? kinds.filter(k => k !== kind) : [...kinds, kind]);
+  }
   const span = () => range();
   const valid = () =>
     !!(span()[0] && span()[1] && span()[0]! >= min() && span()[1]! <= max() && span()[0]! <= span()[1]!);
   const selection = computed<Photo[]>(() => {
     switch (scope()) {
       case "all":
-        return photos();
+        return availablePhotos();
       case "month":
-        return photos().filter((p) => p.date.startsWith(currentMonth()));
-      case "favorites": {
-        const dates = new Set(saved());
-        return catalog().filter((p) => dates.has(photoKey(p)));
-      }
+        return availablePhotos().filter((p) => p.date.startsWith(currentMonth()));
+      case "favorites":
+        return favoritePhotos();
       case "range":
-        return valid() ? photos().filter((p) => p.date >= span()[0]! && p.date <= span()[1]!) : [];
+        return valid() ? availablePhotos().filter((p) => p.date >= span()[0]! && p.date <= span()[1]!) : [];
       default:
         return [];
     }
@@ -155,6 +172,15 @@ export function DownloadCenter() {
   const controls = () => (
     <View class="gap-2">
       <View class="shrink-0 gap-2 rounded-xl p-2">
+        <Text class="text-xs font-semibold text-foreground">{t("Download categories")}</Text>
+        <View class="flex-row flex-wrap gap-2">
+          <Action row id="download-kind-bing" icon={downloadKinds().includes("bing") ? "square-check" : "images"}
+            label={t("Bing wallpapers")} selected={downloadKinds().includes("bing")}
+            press={() => toggleKind("bing")} />
+          <Action row id="download-kind-spotlight" icon={downloadKinds().includes("spotlight") ? "square-check" : "images"}
+            label={t("Spotlight wallpapers")} selected={downloadKinds().includes("spotlight")}
+            press={() => toggleKind("spotlight")} />
+        </View>
         <Text class="text-xs font-semibold text-foreground">{t("Download scope")}</Text>
         <View class="flex-row flex-wrap gap-2">
           <Action
@@ -178,8 +204,8 @@ export function DownloadCenter() {
           <Action
             icon="heart"
             id="batch-favorites"
-            label={t("Favorites") + " · " + saved().length}
-            disabled={!saved().length}
+            label={t("Favorites") + " · " + favoritePhotos().length}
+            disabled={!favoritePhotos().length}
             row
             selected={scope() === "favorites"}
             press={() => scope.set("favorites")}

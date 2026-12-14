@@ -22,6 +22,18 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v4
+      - name: Validate version and bilingual release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python -c 'import json; print(json.load(open("desktop/nsh.json"))["version"])')
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]$ ]]; then
+            echo "::error::Version must use a single-digit patch number (roll .9 to next minor .0)."
+            exit 1
+          fi
+          notes="docs/releases/native-${version}.md"
+          grep -Fxq '## 简体中文' "$notes"
+          grep -Fxq '## English' "$notes"
       - name: Install pinned NSH CLI
         shell: bash
         env:

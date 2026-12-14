@@ -2976,7 +2976,7 @@ dependencies = [
 
 [[package]]
 name = "wallpaper-native"
-version = "0.3.10"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "ashpd",
